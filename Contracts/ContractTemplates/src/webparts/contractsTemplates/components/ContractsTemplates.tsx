@@ -5,6 +5,7 @@ import { SPFI } from "@pnp/sp";
 import { TemplateService } from "../services/TemplateService";
 import { SupplierImportService } from "../services/SupplierImportService";
 import { MadadImportService } from "../services/MadadImportService";
+import { HelperMigrationService } from "../services/HelperMigrationService";
 import { ITemplateType, ITemplateLink } from "../models/models";
 
 import { SUPPLIERS_DATA } from "../data/suppliersData";
@@ -51,6 +52,10 @@ export default function ContractsTemplates(props: ITemplatePickerProps) {
   // Medad import state
   const [madadImportStatus, setMadadImportStatus] = React.useState("");
   const [madadImporting, setMadadImporting] = React.useState(false);
+
+  // Helper migration state
+  const [migrationStatus, setMigrationStatus] = React.useState("");
+  const [migrating, setMigrating] = React.useState(false);
 
   const [view, setView] = React.useState<ViewState>("types");
   const [selectedType, setSelectedType] = React.useState<ITemplateType | undefined>();
@@ -142,6 +147,21 @@ export default function ContractsTemplates(props: ITemplatePickerProps) {
       setMadadImportStatus(`שגיאה: ${e.message}`);
     } finally {
       setMadadImporting(false);
+    }
+  };
+
+  const onMigrateToHelper = async (): Promise<void> => {
+    if (!confirm("להעתיק נתונים מספריית המסמכים ל-FieldsUpdateHelper?\nפריטים קיימים יעודכנו, חדשים ייווצרו.")) return;
+    setMigrating(true);
+    setMigrationStatus("מתחיל...");
+    try {
+      const migrationService = new HelperMigrationService(props.sp);
+      const result = await migrationService.migrate((msg) => setMigrationStatus(msg));
+      setMigrationStatus(`סיום! חדשים: ${result.migrated}, עודכנו: ${result.updated}, דולגו (ריקים): ${result.skipped}, שגיאות: ${result.errors}`);
+    } catch (e: any) {
+      setMigrationStatus(`שגיאה: ${e.message}`);
+    } finally {
+      setMigrating(false);
     }
   };
 
@@ -323,6 +343,21 @@ export default function ContractsTemplates(props: ITemplatePickerProps) {
           </div>
         </div>
       )}
+      {/* ====== מיגרציה ל-FieldsUpdateHelper ====== */}
+      {<div style={{ marginTop: 30, padding: 16, border: "2px dashed #0078d4", borderRadius: 4 }}>
+        <div style={{ marginBottom: 8, fontWeight: 600, fontSize: 14 }}>מיגרציה: ספרייה → FieldsUpdateHelper</div>
+        <DefaultButton
+          text="התחל מיגרציה"
+          onClick={onMigrateToHelper}
+          disabled={migrating || loading}
+        />
+        {migrationStatus && (
+          <div style={{ marginTop: 8, fontSize: 13, color: migrating ? "#0078d4" : "#333", whiteSpace: "pre-wrap" }}>
+            {migrationStatus}
+          </div>
+        )}
+      </div>}
+
       {/* ====== ייבוא זמני — מוסתר ======
        * כפתורי ייבוא ספקים + ערכי מדד. הועברו בהצלחה (2026-10-05):
        *   - ספקים: 7,040 שורות → רשימת "רשימת ספקים"

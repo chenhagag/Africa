@@ -1363,9 +1363,43 @@ function applyLoadedFieldsToUI(fields: Record<string, any>) {
 }
 
 /* =========
-   ✅ Load from library -> loads ALL fields (per saveToHelper)
+   ✅ Load from FieldsUpdateHelper list (by Title = document itemId)
    ========= */
-async function loadFromLibraryIntoUI() {
+async function loadFromHelperIntoUI() {
+  try {
+    const absUrl = await getCurrentDocumentUrl();
+    if (!absUrl) return;
+
+    const token = await getGraphToken();
+    const itemId = await getListItemIdByWebUrl(token, absUrl);
+    if (!itemId) { console.warn("loadFromHelperIntoUI: no itemId"); return; }
+
+    const siteId = await getSiteId(token);
+    const helperListId = await getListId(siteId, token, HELPER_LIST_DISPLAY_NAME, HELPER_LIST_SERVER_RELATIVE_URL);
+
+    const res = await graph<{ value: Array<{ id: string; fields: Record<string, any> }> }>(
+      `/sites/${siteId}/lists/${helperListId}/items?$filter=fields/Title eq '${itemId}'&$expand=fields&$top=1`,
+      token
+    );
+
+    const fields = res.value?.[0]?.fields;
+    if (!fields) {
+      console.warn("loadFromHelperIntoUI: no matching item in FieldsUpdateHelper for Title=" + itemId);
+      // Fallback: try loading from library (for documents not yet migrated)
+      await loadFromLibraryIntoUI_legacy();
+      return;
+    }
+
+    applyLoadedFieldsToUI(fields);
+  } catch (e) {
+    console.warn("loadFromHelperIntoUI failed:", e);
+  }
+}
+
+/* =========
+   Legacy: Load from library (fallback for unmigrated documents)
+   ========= */
+async function loadFromLibraryIntoUI_legacy() {
   try {
     const absUrl = await getCurrentDocumentUrl();
     if (!absUrl) return;
@@ -1385,7 +1419,7 @@ async function loadFromLibraryIntoUI() {
 
     applyLoadedFieldsToUI(fields);
   } catch (e) {
-    console.warn("loadFromLibraryIntoUI failed:", e);
+    console.warn("loadFromLibraryIntoUI_legacy failed:", e);
   }
 }
 
@@ -1561,17 +1595,40 @@ async function saveToHelper(fields: Record<string, any>): Promise<string> {
   const token = await getGraphToken();
   const siteId = await getSiteId(token);
   const helperListId = await getListId(siteId, token, HELPER_LIST_DISPLAY_NAME, HELPER_LIST_SERVER_RELATIVE_URL);
+
+  // Upsert: search for existing item by Title (= document itemId)
+  const titleVal = fields.Title;
+  if (titleVal) {
+    try {
+      const existing = await graph<{ value: Array<{ id: string }> }>(
+        `/sites/${siteId}/lists/${helperListId}/items?$filter=fields/Title eq '${titleVal}'&$select=id`,
+        token
+      );
+      if (existing.value && existing.value.length > 0) {
+        // PATCH existing item
+        const existingId = existing.value[0].id;
+        await graph(`/sites/${siteId}/lists/${helperListId}/items/${existingId}/fields`, token, {
+          method: "PATCH", body: JSON.stringify(fields)
+        });
+        return existingId;
+      }
+    } catch (e) {
+      console.warn("Upsert search failed, falling back to POST:", e);
+    }
+  }
+
+  // No existing item found — create new
   const created = await createListItem(siteId, helperListId, token, fields);
   return created.id;
 }
 
-function showCloseDocMessage() {
+function showSaveSuccessMessage() {
   const root = document.getElementById("app-body");
   if (!root) return;
   root.innerHTML = `
     <div style="direction:rtl; text-align:right; padding:12px">
-      <h3 style="margin-top:0">השינויים נשמרו במערכת</h3>
-      <p class="ms-font-l">יש לסגור את המסמך על מנת לאפשר לשינויים להתעדכן.</p>
+      <h3 style="margin-top:0">השינויים נשמרו בהצלחה</h3>
+      <p class="ms-font-l">הנתונים עודכנו במערכת.</p>
     </div>
   `;
 }
@@ -2118,7 +2175,7 @@ export async function runSaveSystem() {
     });
 
     await Word.run(async (ctx) => { await ctx.document.save(); });
-    showCloseDocMessage();
+    showSaveSuccessMessage();
   } catch (e: any) {
     console.error("runSaveSystem error:", e);
     alert("שגיאה בשמירה במערכת: " + (e?.message || "לא ידועה"));
@@ -2461,8 +2518,8 @@ Office.onReady((info) => {
       refreshCostPreview();
       refreshReadonly();
 
-      // ✅ Load ALL fields from the library item
-      await loadFromLibraryIntoUI();
+      // ✅ Load ALL fields from FieldsUpdateHelper (fallback: library)
+      await loadFromHelperIntoUI();
 
       // Tasks 2 / 3 / 4: fill defaults only if the above left them empty (= new document)
       await tryFillTemplateFromFileName();

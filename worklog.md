@@ -1,5 +1,53 @@
 # Africa Israel — Worklog
 
+## Contracts — מיגרציה ל-List-Based Storage (2026-10-31)
+
+### רקע
+עד עכשיו: Add-in שומר ל-`FieldsUpdateHelper` (POST חדש כל פעם) → Power Automate Flow מעתיק לספריית המסמכים → Add-in טוען מהספרייה.
+**בעיות:** Flow נכשל כשהקובץ פתוח, כפילויות ב-FieldsUpdateHelper, תלות ב-Flow.
+
+### ארכיטקטורה חדשה
+- **שמירה:** Add-in → upsert ל-FieldsUpdateHelper (חיפוש לפי Title==itemId, PATCH אם קיים / POST אם חדש)
+- **טעינה:** Add-in קורא מ-FieldsUpdateHelper (לפי Title==itemId). Fallback לספרייה למסמכים ישנים.
+- **ספרייה:** תציג Lookup columns מ-FieldsUpdateHelper (display only)
+- **Flow:** יימחק
+
+### מה נעשה (קוד — טרם נבדק)
+
+#### Add-in (`taskpane.ts`):
+1. **`saveToHelper` → upsert** — לפני POST, מחפש פריט עם `$filter=fields/Title eq '{itemId}'`. אם נמצא → PATCH fields, אחרת → POST חדש
+2. **`loadFromLibraryIntoUI` → `loadFromHelperIntoUI`** — קורא מ-FieldsUpdateHelper לפי Title==itemId. אם אין פריט (מסמך ישן) → fallback ל-`loadFromLibraryIntoUI_legacy` שקורא מהספרייה
+3. **הודעת שמירה** — `showSaveSuccessMessage`: "השינויים נשמרו בהצלחה / הנתונים עודכנו במערכת" (במקום "סגור את המסמך")
+4. **Build עבר** — `npm run build` ללא שגיאות
+
+#### ContractTemplates (כפתור מיגרציה):
+5. **`HelperMigrationService.ts`** — service חדש שעובר על כל פריטי Shared Documents, קורא שדות, ויוצר/מעדכן פריטים ב-FieldsUpdateHelper (Title=itemId)
+6. **כפתור "התחל מיגרציה"** — גלוי ב-UI (לא מוסתר). מציג התקדמות: חדשים/עודכנו/דולגו/שגיאות
+7. **Build עבר** — `gulp build` ללא שגיאות
+
+### מה נשאר לעשות
+
+#### שלב א — בדיקה והרצה (אנחנו + את):
+- [ ] `gulp serve` על ContractTemplates → לחיצה על "התחל מיגרציה" → לוודא שרץ ומעתיק נתונים
+- [ ] לפתוח מסמך עם ה-Add-in → לוודא שהטעינה מ-FieldsUpdateHelper עובדת
+- [ ] לשמור מסמך → לוודא ש-upsert עובד (PATCH לפריט קיים)
+- [ ] לפתוח מסמך **ישן** (שאין לו פריט ב-Helper) → לוודא ש-fallback לספרייה עובד
+
+#### שלב ב — העלאת Add-in:
+- [ ] להעלות `dist/taskpane.js` + `dist/taskpane.html` לשרת `m.res.afi-g.com/contracts/`
+
+#### שלב ג — SharePoint (ידני):
+- [ ] להפוך את FieldsUpdateHelper לרשימה קבועה עם סוגי עמודות נכונים
+- [ ] ליצור Lookup columns בספריית Shared Documents שמצביעים ל-FieldsUpdateHelper
+- [ ] למחוק את ה-Power Automate Flow
+- [ ] למחוק עמודות ישנות בספרייה (אחרי וידוא שהכל עובד)
+
+#### שלב ד — ניקוי:
+- [ ] להסתיר/למחוק כפתור המיגרציה ב-ContractTemplates
+- [ ] להסיר את `loadFromLibraryIntoUI_legacy` מה-Add-in (אחרי שכל המסמכים מוגרים)
+
+---
+
 ## Contracts Templates — v1.0.0.6 (2026-10-07)
 
 ### שינויים
