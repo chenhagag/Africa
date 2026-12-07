@@ -362,13 +362,18 @@ async function graph<T>(url: string, token: string, init?: RequestInit): Promise
   return resp.status === 204 ? (undefined as unknown as T) : (resp.json() as Promise<T>);
 }
 
+let cachedSiteId: string | null = null;
 async function getSiteId(token: string): Promise<string> {
+  if (cachedSiteId) return cachedSiteId;
   const candidateUrls = SITE_IS_UNDER_SITES
     ? [`/sites/${SP_HOSTNAME}:/sites/${SP_SITE_PATH}`]
     : [`/sites/${SP_HOSTNAME}:/${SP_SITE_PATH}`];
 
   for (const u of candidateUrls) {
-    try { return (await graph<{ id: string }>(u, token)).id; }
+    try {
+      cachedSiteId = (await graph<{ id: string }>(u, token)).id;
+      return cachedSiteId;
+    }
     catch (e) { console.warn("Site resolve failed with", u, e); }
   }
   throw new Error("Failed to resolve siteId. Check host/path/under-sites flag.");
@@ -1183,9 +1188,9 @@ function parseDateFromDoc(docDate: string): string {
    ✅ Apply all loaded fields into UI + uiState
    ========= */
 function applyLoadedFieldsToUI(fields: Record<string, any>) {
+  console.log("[applyLoadedFieldsToUI] all fields:", JSON.stringify(fields, null, 2));
   // ===== General =====
   const contractNumber = pickField(fields, "ContractNumber");
-  // Use SP file version only if it's higher than the saved contractVersion
   const spVersion = pickField(fields, "_UIVersionString", "OData__UIVersionString");
   const savedVersion = pickField(fields, "contractVersion");
   const spNum = parseFloat(`${spVersion ?? ""}`) || 0;
@@ -1197,14 +1202,14 @@ function applyLoadedFieldsToUI(fields: Record<string, any>) {
   if (template) setSelectValue("templateSelect", `${template}`);
 
   const project = pickField(fields, "project");
-  const site = pickField(fields, "SiteName");
+  const site = pickField(fields, "siteName", "SiteName");
   const municipality = pickField(fields, "Municipality");
   const workDescription = pickField(fields, "WorkDescription");
   const signDate = pickField(fields, "signDate", "SignDate0");
   const startDate = pickField(fields, "StartDate");
   const months = pickField(fields, "DurationMonths");
   const expectedEnd = pickField(fields, "ExpectedEndDate");
-  const status = pickField(fields, "status"); // ✅ כפי שאמרת
+  const status = pickField(fields, "status");
 
   if (project) setInputValue("projectInput", `${project}`);
   if (site) setSelectValue("siteSelect", `${site}`);
@@ -1218,13 +1223,12 @@ function applyLoadedFieldsToUI(fields: Record<string, any>) {
   if (status) setSelectValue("statusSelect", `${status}`);
 
   // ===== Party A =====
-  const partyACompanyName = pickField(fields, "PartyACompanyName");
-  const partyACompanyAddress = pickField(fields, "PartyACompanyAddress");
-  const partyACompanyHp = pickField(fields, "PartyACompanyHp");
-  const partyAContactNamePercent = pickField(fields, "PartyAContactNamePercent");
+  const partyACompanyName = pickField(fields, "PartyACompanyName", "PartyACompanyName0");
+  const partyACompanyAddress = pickField(fields, "PartyACompanyAddress", "PartyACompanyAddress0");
+  const partyACompanyHp = pickField(fields, "PartyACompanyHp", "PartyACompanyHp0");
+  const partyAContactNamePercent = pickField(fields, "PartyAContactNamePercent", "PartyAContactNamePercent0");
 
-  // ✅ NEW: Party A Name from library
-  const partyAName = pickField(fields, "partyAName");
+  const partyAName = pickField(fields, "partyAName", "partyAName0");
 
   if (partyACompanyName) {
     uiState.partyA.companyName = `${partyACompanyName}`.trim();
@@ -1256,14 +1260,14 @@ function applyLoadedFieldsToUI(fields: Record<string, any>) {
   uiState.partyA.summary = buildPartyASummary();
 
   // ===== Party B =====
-  const partyBMode = pickField(fields, "PartyBMode"); // "Supplier" / "Manual"
-  const partyBManualCompanyName = pickField(fields, "PartyBManualCompanyName");
-  const partyBManualAddress = pickField(fields, "PartyBManualAddress");
-  const partyBManualHp = pickField(fields, "PartyBManualHp");
+  const partyBMode = pickField(fields, "PartyBMode", "PartyBMode0");
+  const partyBManualCompanyName = pickField(fields, "PartyBManualCompanyName", "PartyBManualCompanyName0");
+  const partyBManualAddress = pickField(fields, "PartyBManualAddress", "PartyBManualAddress0");
+  const partyBManualHp = pickField(fields, "PartyBManualHp", "PartyBManualHp0");
 
-  const partyBSupplierType = pickField(fields, "PartyBSupplierType");
-  const partyBSupplierName = pickField(fields, "PartyBSupplierName");
-  const partyBSupplierAddress = pickField(fields, "PartyBSupplierAddress");
+  const partyBSupplierType = pickField(fields, "PartyBSupplierType", "PartyBSupplierType0");
+  const partyBSupplierName = pickField(fields, "PartyBSupplierName", "PartyBSupplierName0", "supplierName");
+  const partyBSupplierAddress = pickField(fields, "PartyBSupplierAddress", "PartyBSupplierAddress0");
 
   const useSuppliers = `${partyBMode ?? ""}`.toLowerCase() === "supplier";
   uiState.partyB.useSuppliers = useSuppliers;
@@ -1325,7 +1329,7 @@ function applyLoadedFieldsToUI(fields: Record<string, any>) {
   if (recipient) uiState.partyA.summary = `${recipient}`.trim();
   if (otherSides) uiState.partyB.summary = `${otherSides}`.trim();
 
-  // ===== Cost (אם העמודות קיימות בספרייה) =====
+  // ===== Cost =====
   uiState.cost.compMethod = `${pickField(fields, "CostCompMethod") ?? ""}`.trim();
   uiState.cost.contractScope = `${pickField(fields, "CostContractScope") ?? ""}`.trim();
   uiState.cost.currency = `${pickField(fields, "CostCurrency") ?? ""}`.trim();
@@ -1371,15 +1375,23 @@ async function loadFromHelperIntoUI() {
     if (!absUrl) return;
 
     const token = await getGraphToken();
-    const itemId = await getListItemIdByWebUrl(token, absUrl);
-    if (!itemId) { console.warn("loadFromHelperIntoUI: no itemId"); return; }
+    // Run itemId + siteId in parallel (both need only token)
+    const [itemId, siteId] = await Promise.all([
+      getListItemIdByWebUrl(token, absUrl),
+      getSiteId(token)
+    ]);
+    if (!itemId) {
+      console.warn("loadFromHelperIntoUI: no itemId, trying legacy fallback");
+      await loadFromLibraryIntoUI_legacy();
+      return;
+    }
 
-    const siteId = await getSiteId(token);
     const helperListId = await getListId(siteId, token, HELPER_LIST_DISPLAY_NAME, HELPER_LIST_SERVER_RELATIVE_URL);
 
     const res = await graph<{ value: Array<{ id: string; fields: Record<string, any> }> }>(
       `/sites/${siteId}/lists/${helperListId}/items?$filter=fields/Title eq '${itemId}'&$expand=fields&$top=1`,
-      token
+      token,
+      { headers: { "Prefer": "HonorNonIndexedQueriesWarningMayFailRandomly" } }
     );
 
     const fields = res.value?.[0]?.fields;
@@ -1392,7 +1404,10 @@ async function loadFromHelperIntoUI() {
 
     applyLoadedFieldsToUI(fields);
   } catch (e) {
-    console.warn("loadFromHelperIntoUI failed:", e);
+    console.warn("loadFromHelperIntoUI failed, trying legacy fallback:", e);
+    try { await loadFromLibraryIntoUI_legacy(); } catch (e2) {
+      console.warn("loadFromLibraryIntoUI_legacy also failed:", e2);
+    }
   }
 }
 
@@ -1592,6 +1607,7 @@ function tryFillDefaultStatus(): void {
    Save to Helper list
    ========= */
 async function saveToHelper(fields: Record<string, any>): Promise<string> {
+  console.log("[saveToHelper] fields being saved:", JSON.stringify(fields, null, 2));
   const token = await getGraphToken();
   const siteId = await getSiteId(token);
   const helperListId = await getListId(siteId, token, HELPER_LIST_DISPLAY_NAME, HELPER_LIST_SERVER_RELATIVE_URL);
@@ -1599,22 +1615,40 @@ async function saveToHelper(fields: Record<string, any>): Promise<string> {
   // Upsert: search for existing item by Title (= document itemId)
   const titleVal = fields.Title;
   if (titleVal) {
+    // Try filter first
+    let existingId: string | null = null;
     try {
       const existing = await graph<{ value: Array<{ id: string }> }>(
         `/sites/${siteId}/lists/${helperListId}/items?$filter=fields/Title eq '${titleVal}'&$select=id`,
-        token
+        token,
+        { headers: { "Prefer": "HonorNonIndexedQueriesWarningMayFailRandomly" } }
       );
       if (existing.value && existing.value.length > 0) {
-        // PATCH existing item
-        const existingId = existing.value[0].id;
-        await graph(`/sites/${siteId}/lists/${helperListId}/items/${existingId}/fields`, token, {
-          method: "PATCH", body: JSON.stringify(fields)
-        });
-        return existingId;
+        existingId = existing.value[0].id;
       }
-    } catch (e) {
-      console.warn("Upsert search failed, falling back to POST:", e);
+    } catch (filterErr) {
+      console.warn("[saveToHelper] Filter search failed, trying full scan:", filterErr);
+      // Fallback: get all items and find by Title manually
+      try {
+        const all = await graph<{ value: Array<{ id: string; fields: { Title?: string } }> }>(
+          `/sites/${siteId}/lists/${helperListId}/items?$expand=fields($select=Title)&$top=5000`,
+          token
+        );
+        const match = all.value?.find(item => item.fields?.Title === titleVal);
+        if (match) existingId = match.id;
+      } catch (scanErr) {
+        console.error("[saveToHelper] Full scan also failed:", scanErr);
+      }
     }
+
+    if (existingId) {
+      console.log(`[saveToHelper] PATCH existing item ${existingId} (Title=${titleVal})`);
+      await graph(`/sites/${siteId}/lists/${helperListId}/items/${existingId}/fields`, token, {
+        method: "PATCH", body: JSON.stringify(fields)
+      });
+      return existingId;
+    }
+    console.log(`[saveToHelper] No existing item for Title=${titleVal}, creating new`);
   }
 
   // No existing item found — create new
@@ -1623,14 +1657,15 @@ async function saveToHelper(fields: Record<string, any>): Promise<string> {
 }
 
 function showSaveSuccessMessage() {
-  const root = document.getElementById("app-body");
-  if (!root) return;
-  root.innerHTML = `
-    <div style="direction:rtl; text-align:right; padding:12px">
-      <h3 style="margin-top:0">השינויים נשמרו בהצלחה</h3>
-      <p class="ms-font-l">הנתונים עודכנו במערכת.</p>
-    </div>
-  `;
+  const lbl = document.getElementById("item-subject");
+  if (!lbl) return;
+  lbl.textContent = "\u2714 הנתונים נשמרו והקובץ עודכן. שדות הספרייה יתעדכנו לאחר סגירת המסמך.";
+  lbl.style.cssText = "display:block;color:#2e7d32;background:#e8f5e9;padding:8px 12px;border-radius:6px;font-weight:600;text-align:center;opacity:0;transition:opacity 0.3s";
+  requestAnimationFrame(() => { lbl.style.opacity = "1"; });
+  setTimeout(() => {
+    lbl.style.opacity = "0";
+    setTimeout(() => { lbl.textContent = ""; lbl.style.cssText = ""; }, 400);
+  }, 5000);
 }
 
 // ================================
@@ -1767,13 +1802,8 @@ async function updateDocumentFields(fields: Record<string, string | undefined>) 
 
     await context.sync();
 
-    // Phase 1: collect all CCs that need updating, load their font + paragraph
-    type CcInfo = {
-      cc: Word.ContentControl;
-      val: string;
-      range: Word.Range;
-      para: Word.Paragraph;
-    };
+    // Phase 1: collect CCs, load font
+    type CcInfo = { cc: Word.ContentControl; val: string };
     const toUpdate: CcInfo[] = [];
     const missing: string[] = [];
 
@@ -1783,70 +1813,65 @@ async function updateDocumentFields(fields: Record<string, string | undefined>) 
 
       if (col.items.length > 0) {
         col.items.forEach(cc => {
-          const range = cc.getRange();
-          range.load("font");
-          const para = range.paragraphs.getFirst();
-          para.load("alignment");
-          toUpdate.push({ cc, val, range, para });
+          toUpdate.push({ cc, val });
         });
       } else {
         missing.push(tag);
       }
     }
 
+    if (toUpdate.length === 0) {
+      if (missing.length) console.warn("[updateDocumentFields] Missing tags (not in document):", missing);
+      return;
+    }
+
+    // Phase 2: load font info before inserting text
+    const ranges = toUpdate.map(({ cc }) => {
+      const r = cc.getRange();
+      r.load("font");
+      return r;
+    });
     await context.sync();
 
-    // Phase 2: save formatting, insert text, restore formatting
-    const saved = toUpdate.map(({ range, para }) => ({
-      fontName: range.font.name,
-      fontSize: range.font.size,
-      bold: range.font.bold,
-      italic: range.font.italic,
-      color: range.font.color,
-      alignment: para.alignment,
+    // Save font info (skip nulls — mixed formatting)
+    const savedFonts = ranges.map(r => ({
+      name: r.font.name,
+      size: r.font.size,
+      bold: r.font.bold,
+      italic: r.font.italic,
+      color: r.font.color,
     }));
 
+    // Phase 3: insert text
     toUpdate.forEach(({ cc, val }) => {
       cc.insertText(val, Word.InsertLocation.replace);
     });
-
     await context.sync();
 
-    // Phase 3: reapply font + paragraph on new ranges
-    const restoreRanges = toUpdate.map(({ cc }) => {
-      const r = cc.getRange();
-      r.load("font");
-      const p = r.paragraphs.getFirst();
-      p.load("alignment");
-      return { range: r, para: p };
-    });
+    // Phase 4: restore font (best-effort, don't break save if this fails)
+    try {
+      const newRanges = toUpdate.map(({ cc }) => {
+        const r = cc.getRange();
+        r.load("font");
+        return r;
+      });
+      await context.sync();
 
-    await context.sync();
-
-    restoreRanges.forEach(({ range, para }, i) => {
-      const s = saved[i];
-      range.font.name = s.fontName;
-      range.font.size = s.fontSize;
-      range.font.bold = s.bold;
-      range.font.italic = s.italic;
-      range.font.color = s.color;
-      para.alignment = s.alignment;
-    });
-
-    await context.sync();
-
-    const updatedCount = toUpdate.length;
-    const lbl = document.getElementById("item-subject");
-    if (lbl) {
-      if (missing.length) {
-        lbl.textContent =
-          `עודכן (${updatedCount}). חסרים במסמך: ${missing.join(", ")}`;
-      } else {
-        lbl.textContent = `המסמך עודכן (${updatedCount}).`;
-      }
+      newRanges.forEach((r, i) => {
+        const s = savedFonts[i];
+        if (s.name) r.font.name = s.name;
+        if (s.size) r.font.size = s.size;
+        if (s.bold !== null) r.font.bold = s.bold;
+        if (s.italic !== null) r.font.italic = s.italic;
+        if (s.color) r.font.color = s.color;
+      });
+      await context.sync();
+    } catch (restoreErr) {
+      console.warn("[updateDocumentFields] Font restore failed (non-critical):", restoreErr);
     }
 
-    if (missing.length) console.warn("Missing tags (not created):", missing);
+    if (missing.length) console.warn("[updateDocumentFields] Missing tags (not in document):", missing);
+    console.log(`[updateDocumentFields] Updated ${toUpdate.length} CCs, ${missing.length} tags missing`);
   });
 }
 
@@ -1871,24 +1896,26 @@ export async function runUpdateDoc() {
 
   const status = getSelectValue("statusSelect");
 
-  const recipient = uiState.partyA.summary || "";
-  const otherSides = uiState.partyB.summary || "";
-
-  // לוודא cost.summary מעודכן
-  if (!uiState.cost.summary) {
-    refreshCostStateFromUI();
-    uiState.cost.summary = buildCostSummary();
-    refreshCostPreview();
-  }
-
   // ==== TODO mappings from existing panel fields ====
   const localAuth = municipality;                       // cntLocalAuth <- רשות מקומית
-  const tzadAPercent = uiState.partyA.namePercent || ""; // cmtTzadAPercent <- צד א שם ואחוז
-  const madadTypeTitle = uiState.cost.indexType || "";   // cntMadadTypeTitle <- סוג מדד
-  const isKnownTitle = uiState.cost.indexMode || "";     // cntIsKnownTitle <- מדד בגין/ידוע
-  const madadBase = uiState.cost.baseIndexDate || "";    // cntMadadBase <- מדד בסיס (אצלך תאריך)
-  const madadPoints = uiState.cost.indexPoints || "";    // cntMadadPoints <- נקודות מדד
   const jobDesc = workDescription;                       // cntJobDesc <- תיאור עבודה
+
+  // Always refresh cost + parties state from UI before updating doc
+  refreshCostStateFromUI();
+  uiState.cost.summary = buildCostSummary();
+
+  if (!uiState.partyA.summary) {
+    const autoA = buildPartyASummary();
+    if (autoA) uiState.partyA.summary = autoA;
+  }
+  if (!uiState.partyB.summary) {
+    const autoB = buildPartyBSummary();
+    if (autoB) uiState.partyB.summary = autoB;
+  }
+
+  // Re-read recipient/otherSides after auto-build
+  const recipientFinal = uiState.partyA.summary || "";
+  const otherSidesFinal = uiState.partyB.summary || "";
 
   try {
     const fieldMap: Record<string, string | undefined> = {
@@ -1911,8 +1938,8 @@ export async function runUpdateDoc() {
 
       [TAGS.supplier]: committedSupplierNames || uiState.partyB.supplierName, // Task 5
 
-      [TAGS.recipient]: recipient,
-      [TAGS.otherSides]: otherSides,
+      [TAGS.recipient]: recipientFinal,
+      [TAGS.otherSides]: otherSidesFinal,
 
       [TAGS.costCompMethod]: uiState.cost.compMethod,
       [TAGS.costContractScope]: uiState.cost.contractScope,
@@ -1925,11 +1952,11 @@ export async function runUpdateDoc() {
 
       // ✅ TODO fields – same panel inputs
       [TAGS.localAuth]: localAuth,
-      [TAGS.tzadAPercent]: tzadAPercent,
-      [TAGS.madadTypeTitle]: madadTypeTitle,
-      [TAGS.isKnownTitle]: isKnownTitle,
-      [TAGS.madadBase]: formatDateForDoc(madadBase),
-      [TAGS.madadPoints]: madadPoints,
+      [TAGS.tzadAPercent]: uiState.partyA.namePercent || "",
+      [TAGS.madadTypeTitle]: uiState.cost.indexType || "",
+      [TAGS.isKnownTitle]: uiState.cost.indexMode || "",
+      [TAGS.madadBase]: formatDateForDoc(uiState.cost.baseIndexDate),
+      [TAGS.madadPoints]: uiState.cost.indexPoints || "",
       [TAGS.jobDesc]: jobDesc,
 
       [TAGS.partyAName]: uiState.partyA.contactName || undefined,
@@ -1944,13 +1971,11 @@ export async function runUpdateDoc() {
       [TAGS.customField8]: uiState.custom.customField8 || undefined,
     };
 
+    console.log("[runUpdateDoc] fieldMap being sent to document:", JSON.stringify(fieldMap, null, 2));
     await updateDocumentFields(fieldMap);
-
-    const lbl = document.getElementById("item-subject");
-    if (lbl) lbl.textContent = "המסמך עודכן בהצלחה.";
   } catch (e: any) {
     console.error("runUpdateDoc error:", e);
-    alert("שגיאה בעדכון המסמך: " + (e?.message || "לא ידועה"));
+    throw e;
   }
 }
 
@@ -2074,6 +2099,16 @@ export async function runSaveSystem() {
   refreshCostStateFromUI();
   if (!uiState.cost.summary) uiState.cost.summary = buildCostSummary();
 
+  // Auto-build party summaries if user didn't click "הוסף" explicitly
+  if (!uiState.partyA.summary) {
+    const autoA = buildPartyASummary();
+    if (autoA) uiState.partyA.summary = autoA;
+  }
+  if (!uiState.partyB.summary) {
+    const autoB = buildPartyBSummary();
+    if (autoB) uiState.partyB.summary = autoB;
+  }
+
   const contractNumber = getInputValue("contractNumberInput");
   const contractVersion = getInputValue("contractVersionInput");
   const template = getSelectValue("templateSelect");
@@ -2139,7 +2174,6 @@ export async function runSaveSystem() {
       PartyACompanyName: partyACompanyName || undefined,
       PartyACompanyAddress: partyACompanyAddress || undefined,
       PartyACompanyHp: partyACompanyHp || undefined,
-      partyAName: partyAName || undefined,
 
       PartyAContactNamePercent: partyAContactNamePercent || undefined,
 
@@ -2173,6 +2207,9 @@ export async function runSaveSystem() {
       customField7: uiState.custom.customField7 || undefined,
       customField8: uiState.custom.customField8 || undefined,
     });
+
+    // Update Content Controls in the document
+    await runUpdateDoc();
 
     await Word.run(async (ctx) => { await ctx.document.save(); });
     showSaveSuccessMessage();
@@ -2477,16 +2514,13 @@ function wireExtrasUI() {
 Office.onReady((info) => {
   if (info.host === Office.HostType.Word) {
 
-    console.log("******* VERS 17 ************");
+    console.log("******* VERS 24 — 2026-12-01 — fix updateDoc crash + upsert fallback scan ************");
 
     (document.getElementById("sideload-msg") as HTMLElement).style.display = "none";
     (document.getElementById("app-body") as HTMLElement).style.display = "block";
 
-    const btnUpdate = document.getElementById("runUpdateDoc");
-    if (btnUpdate) (btnUpdate as HTMLDivElement).onclick = runUpdateDoc;
-
-    const btnSave = document.getElementById("runSaveSystem");
-    if (btnSave) (btnSave as HTMLDivElement).onclick = runSaveSystem;
+    const btnSaveAndUpdate = document.getElementById("runSaveAndUpdate");
+    if (btnSaveAndUpdate) (btnSaveAndUpdate as HTMLDivElement).onclick = runSaveSystem;
 
     const btnLoadFromDoc = document.getElementById("loadFromDoc");
     if (btnLoadFromDoc) (btnLoadFromDoc as HTMLDivElement).onclick = loadFromDocumentIntoUI;

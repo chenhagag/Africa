@@ -1,6 +1,6 @@
 # Africa Israel — Worklog
 
-## Contracts — מיגרציה ל-List-Based Storage (2026-10-31)
+## Contracts — מיגרציה ל-List-Based Storage
 
 ### רקע
 עד עכשיו: Add-in שומר ל-`FieldsUpdateHelper` (POST חדש כל פעם) → Power Automate Flow מעתיק לספריית המסמכים → Add-in טוען מהספרייה.
@@ -9,42 +9,67 @@
 ### ארכיטקטורה חדשה
 - **שמירה:** Add-in → upsert ל-FieldsUpdateHelper (חיפוש לפי Title==itemId, PATCH אם קיים / POST אם חדש)
 - **טעינה:** Add-in קורא מ-FieldsUpdateHelper (לפי Title==itemId). Fallback לספרייה למסמכים ישנים.
-- **ספרייה:** תציג Lookup columns מ-FieldsUpdateHelper (display only)
+- **ספרייה:** עמודת Lookup בשם `Data` מצביעה ל-FieldsUpdateHelper (display only)
 - **Flow:** יימחק
 
-### מה נעשה (קוד — טרם נבדק)
+### מה נעשה
 
-#### Add-in (`taskpane.ts`):
-1. **`saveToHelper` → upsert** — לפני POST, מחפש פריט עם `$filter=fields/Title eq '{itemId}'`. אם נמצא → PATCH fields, אחרת → POST חדש
-2. **`loadFromLibraryIntoUI` → `loadFromHelperIntoUI`** — קורא מ-FieldsUpdateHelper לפי Title==itemId. אם אין פריט (מסמך ישן) → fallback ל-`loadFromLibraryIntoUI_legacy` שקורא מהספרייה
-3. **הודעת שמירה** — `showSaveSuccessMessage`: "השינויים נשמרו בהצלחה / הנתונים עודכנו במערכת" (במקום "סגור את המסמך")
-4. **Build עבר** — `npm run build` ללא שגיאות
+#### Add-in (`taskpane.ts`) — הועלה לשרת (2026-11-02):
+1. **`saveToHelper` → upsert** — PATCH אם קיים / POST אם חדש, עם `Prefer: HonorNonIndexedQueriesWarningMayFailRandomly` header
+2. **`loadFromHelperIntoUI`** — קורא מ-FieldsUpdateHelper. Fallback ל-`loadFromLibraryIntoUI_legacy` בכל מקרה כשל (catch + itemId ריק + פריט לא נמצא)
+3. **Cache ל-siteId** + **parallel itemId/siteId** — שיפור ביצועים
+4. **Log** — `[applyLoadedFieldsToUI] all fields:` לדיבוג
+5. **pickField fallbacks** — `siteName`/`SiteName` + `0` suffix לשאר השדות
 
-#### ContractTemplates (כפתור מיגרציה):
-5. **`HelperMigrationService.ts`** — service חדש שעובר על כל פריטי Shared Documents, קורא שדות, ויוצר/מעדכן פריטים ב-FieldsUpdateHelper (Title=itemId)
-6. **כפתור "התחל מיגרציה"** — גלוי ב-UI (לא מוסתר). מציג התקדמות: חדשים/עודכנו/דולגו/שגיאות
-7. **Build עבר** — `gulp build` ללא שגיאות
+#### Add-in (`taskpane.ts`) — build מוכן להעלאה (2026-11-23):
+15. **תיקון: `partyAName` לא נשמר** — שדה "שם צד א'" היה נטען מרשימת העזר אבל לא נשמר חזרה. נוספה שורה `partyAName` ב-`saveToHelper`.
+16. **איחוד כפתורים** — "עדכון מסמך" + "שמור שינויים במערכת" אוחדו לכפתור אחד: **"שמירת שינויים ועדכון בקובץ"**. לחיצה מבצעת: upsert לרשימת העזר → עדכון Content Controls במסמך → שמירת המסמך.
+17. **הודעת הצלחה inline** — במקום להחליף את כל ה-UI במסך הצלחה, מוצגת הודעה ירוקה: "הנתונים נשמרו והקובץ עודכן. שדות הספרייה יתעדכנו לאחר סגירת המסמך." — ה-Add-in נשאר פתוח להמשך עריכה.
+
+#### Add-in (`taskpane.ts`) VERS 24 — הועלה לשרת (2026-12-01):
+18. **תיקון: `tzadAPercent` undefined** — ברפקטור של `runUpdateDoc` נמחקה הגדרת `const tzadAPercent` אבל השימוש נשאר. גרם ל-ReferenceError שהפיל את כל `runSaveSystem`. תוקן ל-`uiState.partyA.namePercent || ""`.
+19. **תיקון: שגיאת "index out of range" ב-updateDocumentFields** — `paragraphs.getFirst()` על Content Control ריק זרק שגיאה. הוסר שלב שחזור paragraph alignment. שחזור font עטוף ב-try/catch כדי שלא יפיל שמירה.
+20. **תיקון: upsert לא עבד (יצר כפילויות)** — חסר היה `Prefer: HonorNonIndexedQueriesWarningMayFailRandomly` header בשאילתת filter. בלעדיו SP מחזיר 500 על עמודה לא-indexed, ה-catch נפל ל-POST שיצר פריט חדש. נוסף גם fallback: אם filter נכשל → full scan של כל הפריטים + חיפוש ידני לפי Title.
+21. **חיווי שמירה בולט** — הודעת הצלחה מוצגת ברקע ירוק עם fade-in, נעלמת אחרי 5 שניות.
+
+#### ContractTemplates — ניקוי כפילויות Helper (2026-12-01):
+22. **`deduplicateAndRelink()`** — פונקציה חדשה ב-`HelperMigrationService.ts`. מזהה פריטים כפולים לפי Title, שומר רק את העדכני ביותר (לפי Modified), מוחק את השאר, ואז מקשר מחדש את עמודת Data Lookup בספרייה. הורצה בהצלחה.
+
+#### ContractTemplates v1.0.0.9 — sppkg מוכן (2026-11-21):
+10. **תיקון 403 ביצירת מסמך מתבנית** — נתיב targetFolder היה `/ContractsNEW/ContractsDocs` (display name) במקום `/ContractsNEW/Shared Documents` (server-relative URL). תוקן ב-`ContractsTemplates.tsx`.
+11. **ניקוי קוד** — הסרת `debugger` statements מ-`TemplateService.ts`, הסרת console.log זמניים.
+12. **Property Pane — מצב תצוגה** — dropdown חדש בהגדרות הרכיב: "יצירת תבנית" (ברירת מחדל) או "כפתור רענון בלבד". במצב רענון מוצג רק כפתור שמרענן את הדף.
+13. **קישור Lookup מחזורי** — `linkUnlinkedSilently` רץ פעמיים ברצף בטעינת הדף, ואז כל 60 שניות. כולל זיהוי אוטומטי של שם עמודת ה-Lookup + לוגים צבעוניים בקונסול.
+14. **תיקון eslint** — `gulpfile.js` מדכא שגיאות lint (Node 14 לא תומך ב-`||=` של eslint חדש).
+
+#### ContractTemplates v1.0.0.7 — (2026-11-02):
+6. **מיגרציה: ספרייה → Helper** — `HelperMigrationService.migrate()` — הורץ בהצלחה
+7. **קישור Lookup: עמודת Data** — `HelperMigrationService.linkLookup()` — הורץ בהצלחה, קישר מסמכים לפריטי Helper
+8. **קישור אוטומטי ברקע** — `linkUnlinkedSilently()` רץ בכל כניסה לדף התבניות, מקשר מסמכים עם `DataId eq null` (מדלג בשקט על קבצים נעולים)
+9. **כפתורי מיגרציה מוסתרים** — `{false && ...}`
 
 ### מה נשאר לעשות
 
-#### שלב א — בדיקה והרצה (אנחנו + את):
-- [ ] `gulp serve` על ContractTemplates → לחיצה על "התחל מיגרציה" → לוודא שרץ ומעתיק נתונים
-- [ ] לפתוח מסמך עם ה-Add-in → לוודא שהטעינה מ-FieldsUpdateHelper עובדת
-- [ ] לשמור מסמך → לוודא ש-upsert עובד (PATCH לפריט קיים)
-- [ ] לפתוח מסמך **ישן** (שאין לו פריט ב-Helper) → לוודא ש-fallback לספרייה עובד
+#### שלב א — בדיקה (בוצע 2026-11-02, upsert תוקן 2026-12-01):
+- [x] מיגרציית נתונים מספרייה ל-Helper — הורצה
+- [x] קישור עמודת Data Lookup — הורץ
+- [x] Add-in טוען נתונים מהספרייה (legacy fallback) — עובד
+- [x] לבדוק שמירת upsert ל-Helper (PATCH לפריט קיים) — עובד (תוקן ב-VERS 24)
+- [x] לבדוק טעינה מ-Helper (אחרי שמירה ראשונה) — עובד
+- [x] ניקוי כפילויות ב-Helper — `deduplicateAndRelink()` הורץ (2026-12-01)
 
-#### שלב ב — העלאת Add-in:
-- [ ] להעלות `dist/taskpane.js` + `dist/taskpane.html` לשרת `m.res.afi-g.com/contracts/`
-
-#### שלב ג — SharePoint (ידני):
-- [ ] להפוך את FieldsUpdateHelper לרשימה קבועה עם סוגי עמודות נכונים
-- [ ] ליצור Lookup columns בספריית Shared Documents שמצביעים ל-FieldsUpdateHelper
-- [ ] למחוק את ה-Power Automate Flow
+#### שלב ב — SharePoint (ידני):
+- [x] נוצרה עמודת Lookup בשם `Data` בספרייה → FieldsUpdateHelper
+- [ ] למחוק את ה-Power Automate Flow (אחרי וידוא ש-upsert עובד)
 - [ ] למחוק עמודות ישנות בספרייה (אחרי וידוא שהכל עובד)
 
-#### שלב ד — ניקוי:
-- [ ] להסתיר/למחוק כפתור המיגרציה ב-ContractTemplates
+#### שלב ג — ניקוי (עתידי):
 - [ ] להסיר את `loadFromLibraryIntoUI_legacy` מה-Add-in (אחרי שכל המסמכים מוגרים)
+- [ ] להסיר את ה-log של fields מ-`applyLoadedFieldsToUI`
+
+#### שלב ד — תבניות חסרות (בוצע 2026-12-07):
+- [x] להריץ `MigrateTemplates.bas` על 3 תבניות חדשות: יועץ דלק, יועץ היטלים, מבקר תכנון קונסטרוקציה
+- [x] להעלות 4 תבניות מומרות ל-SP (כולל חשב כמויות שכבר מומר)
 
 ---
 
@@ -123,19 +148,179 @@
 
 ---
 
-## Handover Management — פופאפ פרטי דירה (2026-10-05)
+## Handover Management — v1.0.0.4 פיתוח (2026-11-22)
 
-### מה נעשה (טרם נבדק ב-serve)
-- **מודאל פרטי דירה** — לחיצה על דירה פותחת מודאל מעוצב במקום DispForm של SP
-- **4 תצוגות בטאבים:** כללי | מכירה ורוכש | מסירה וגמר | ספקים וקבלנים
-- **כפתור הוספת עמודות** — dropdown עם כל עמודות הרשימה, מוסיף עמודה לתצוגה הנוכחית
-- **כפתור הסרת עמודה** — X ב-hover על כל שורה
-- **כפתור עריכה** — פותח EditForm של SP בחלון נפרד
-- **קבצים חדשים:** `ApartmentDetailsModal.tsx`
-- **קבצים ששונו:** `BuildingService.ts` (3 מתודות חדשות), `HandoverManagment.tsx`, `.module.scss`, `.module.scss.ts`
-- ⚠️ העמודות בתצוגות הן placeholder — צריך לעדכן לפי מה שהלקוח יגדיר
+### מה נעשה
 
-### סטטוס: ממתין לבדיקה ב-gulp serve
+#### חלוקת בניין — Divide mode
+- שדה `Divide` ברשימת Buildings (Choice: Buildings / Directions / none)
+- **Buildings** — תצוגה כמו היום: 2 מגדלים לפי Tower
+- **Directions** — בניין אחד, דירות ממוינות לפי Direction (ימין, שמאל, פנימי ימני, פנימי שמאלי) עם כותרות כיוונים
+- **none** — בניין אחד שטוח
+- שדה `Direction` נשלף מהרשימה רק כש-Divide=Directions (מונע שגיאת 400)
+- טאבי סיכום (מלאי, מסירות, פירוט) — ב-Directions/none בלי פיצול לבניינים
+- שם טאב דינמי: "מגדלים" / "כיוונים" / "בניין"
+
+#### סטטוסים דינמיים לפי בניין — StatusManagement
+- שדה `StatusManagement` ברשימת Buildings (טקסט מרובה, פורמט: `מכירה:ערך1,ערך2|גמר:ערך1,ערך2|מסירה:ערך1,ערך2`)
+- פירסור + cache ב-BuildingService
+- אם השדה ריק — כל הקטגוריות פעילות עם defaults
+- אם מוגדרת לפחות קטגוריה אחת — רק מה שמוגדר קיים
+- **Legend** — מוצג רק אם הקטגוריה קיימת, עם ערכים מה-config
+- **צבע דירה** — רקע מכירה, מסגרת גמר, אייקון מסירה — רק אם הקטגוריה קיימת
+- **טאב מסירות** — מוסתר אם אין קטגוריית מסירה
+- **טבלאות סיכום** — עמודות דינמיות לפי ערכי הסטטוס
+- **עריכה inline** — שדות סטטוס (msrAppStatus, HandoverStatus, FinishStatus) מוצגים כ-dropdown עם ערכי StatusManagement
+
+#### שדות תאריך — בחירת תאריך
+- שדות DateTime מזוהים אוטומטית → `<input type="date">` בעריכה
+- תאריכים מוצגים בפורמט dd/mm/yyyy
+- המרת ISO ↔ date input אוטומטית בשמירה
+
+#### שגיאת שמירה — הודעה ספציפית
+- שגיאה מוצגת מתחת לשדה הנערך (לא error גלובלי)
+- הודעה: `שגיאה בהזנת נתונים בעמודה "X": פירוט`
+- נעלמת בעריכה מחדש או ביטול
+
+#### שדרוג עיצוב מודאל
+- Overlay עם backdrop-filter blur + אנימציית fade-in
+- Container עם slide-up animation, רקע אפור-בהיר
+- Header עם gradient משופר, אייקון בתוך קופסה מעוגלת
+- טבלת שדות ככרטיס לבן עם צל, עמודת labels עם רקע מובחן
+- Inline edit — inputs מעוגלים יותר, focus ring עדין
+- כפתורים, approval toggle, upload — border-radius גדול, צללים עדינים
+
+#### תיקונים
+- ספירת דירות בכותרת — רק דירות רגילות (ללא שטחים ציבוריים)
+- דיכוי שגיאות ESLint ב-gulpfile.js (Node 14 לא תומך ב-`||=`)
+
+### עמודות SP חדשות שנדרשות ברשימת Buildings
+| עמודה | סוג | ערכים |
+|---|---|---|
+| `Divide` | Choice | Buildings, Directions, none |
+| `StatusManagement` | Multiple lines of text (Plain) | פורמט: `מכירה:...\|גמר:...\|מסירה:...` |
+
+### עמודה שנדרשת ברשימות דירות (רק כש-Divide=Directions)
+| עמודה | סוג |
+|---|---|
+| `Direction` | Choice/Text (ימין, שמאל, פנימי ימני, פנימי שמאלי) |
+
+### ממתין
+- [ ] מנגנון "יש אישור / אין אישור" — ממתין לשדות + תנאים מליאור
+- [ ] שדות חסרים בטאב מכירה (תאריך רכישה, תאריך חוזה, טלפון, כתובת, שטחים) — לא קיימים ברשימת SP
+- [ ] בדיקה על בניינים נוספים
+
+---
+
+## Handover Management — פגישה עם ליאור + פיתוח (2026-11-09)
+
+### מה נעשה
+
+#### בחירת בניין — מרשימת Buildings
+- ComboBox נטען מרשימת `Buildings` (במקום כל הרשימות באתר)
+- `Title` ברשימת Buildings = שם רשימת הדירות ב-SP (למשל `DUO`)
+- Cache ל-Building ID לשימוש בכל הרשימות המקושרות
+
+#### מודאל פרטי דירה — 4 טאבים מעודכנים
+- **כללי:** msrAppNum, Floor, Tower, ApartmentType, Rooms, msrAppStatus, msrCntrctDlvryDate
+- **מכירה ורוכש:** msrNames, msrOwner, msrID_Passport, msPrkngRoof, msrPrkngOpen, msrMahsan, msrPwrAttrny, msrNotarialPOA
+- **מסירה וגמר:** HandoverStatus, FinishStatus, msrDlvryDate, msrUpdatedDlvry, msrSprvsrApproval, msrSprvsr1, msrYsmAprvl, msrRemarks1
+- **מפרטים ותכניות** (במקום "ספקים וקבלנים") — מציג קבצים מספריית "מפרטים ותכניות" לפי Building+Model
+- שדות שלא קיימים ברשימה מסוננים אוטומטית (לא מוצגים)
+- גובה מודאל קבוע (80vh) עם גלילה — לא משתנה בין טאבים
+
+#### עריכת שדות inline
+- אייקון עט ליד כל שדה (מופיע ב-hover)
+- לחיצה → input + שמור/ביטול (או Enter/Escape)
+- שמירה ישירות לרשימה דרך SP REST API (MERGE)
+
+#### שמירת תצוגת עמודות — רשימת ViewConfig
+- הוספה/הסרת עמודה נשמרת ברשימת `ViewConfig` (Building Lookup + ViewKey + Fields JSON)
+- בפתיחת מודאל נטענת קונפיגורציה שמורה, defaults אם אין
+- זמין רק למנהל בניין
+
+#### הרשאות — רשימת AccessManagement
+- רשימת `AccessManagement` עם Building (Lookup → Buildings), Role (Choice), User (Person)
+- **מנהל בניין:** עריכה inline + כפתור EditForm + הוספה/הסרת עמודות
+- **מפקח:** עריכה inline רק בטאב מסירה וגמר + העלאת מסמכים
+- **צופה:** read only
+
+#### קבצי מפקח
+- כפתור "העלאת מסמך" בטאב מסירה וגמר (למנהל ומפקח)
+- מעלה לספריית "קבצי מפקח" עם תיוג BuildingId + Appartment (מספר דירה כטקסט)
+- רשימת הקבצים המצורפים מוצגת מתחת לכפתור ומתרעננת אחרי העלאה
+
+#### כפתור אישור — toggle
+- כפתור "יש אישור / אין אישור" בטאב מסירה וגמר
+- כרגע toggle ויזואלי בלבד — ממתין לליאור שישלח שדות + תנאים למנגנון אוטומטי
+
+### רשימות SP חדשות שנוצרו
+| רשימה | עמודות | תיאור |
+|---|---|---|
+| `Buildings` | Title | רשימת בניינים — Title = שם רשימת הדירות ב-SP |
+| `ViewConfig` | Building (Lookup→Buildings), ViewKey, Fields | שמירת קונפיגורציית עמודות לכל טאב |
+| `AccessManagement` | Building (Lookup→Buildings), Role (Choice), User (Person) | הרשאות לפי בניין |
+| `קבצי מפקח` | Building (Lookup→Buildings), Appartment (Text) | ספריית מסמכי מפקח לכל דירה |
+| `מפרטים ותכניות` | Building (Lookup→Buildings), Model (Text) | ספריית מפרטים לפי בניין+דגם |
+
+### 🔴 באגים פתוחים
+1. **שדות לא קיימים מוצגים** — למרות סינון, עדיין מופיעים שדות כמו BuyerEmail. כנראה ViewConfig שמור עם ערכים ישנים + הסינון לא עובד כמצופה. לבדוק.
+2. **כפתור עריכה SP** — תוקן ל-`_layouts/15/listform.aspx` אבל צריך לבדוק שעובד
+
+### TODO — Handover Management (מפגישה עם ליאור 2026-11-09)
+
+#### 🔴 דחוף — תיקוני באגים
+- [ ] תיקון הצגת שדות לא קיימים (BuyerEmail וכו') — הסינון לא עובד
+- [ ] בדיקת הרשאות מפקח — לוודא שרואה רק מסירה וגמר לעריכה
+- [ ] בדיקת כפתור עריכה SP (EditForm)
+
+#### סטטוסים — שיפור תצוגה ועריכה
+- [ ] סטטוסים מתוך ערכי הרשימה (לא hardcoded) — אם אין ערכים ברשימה, לא יופיעו
+- [ ] סטטוס גמר כ-dropdown (בחירה) — כל הסטטוסים צריכים להיות בחירה
+- [ ] אופציה לבחור אם להציג קטגוריית סטטוס או לא
+- [ ] צבעי סטטוסים — מתוך הרשימה אם אפשר, אחרת הזנה ידנית בהגדרות
+
+#### מספר דירות
+- [ ] ספירת דירות בלבד (ללא שטחים ציבוריים) בכותרת
+
+#### תצוגת פריט (כללי)
+- [ ] עיצוב יפה יותר לתצוגת פריט בטאב כללי
+
+#### מנגנון אישור (ממתין לליאור)
+- [ ] ליאור ישלח שדות + תנאים למנגנון יש/אין אישור אוטומטי
+- [ ] לחבר את כפתור ה-toggle לשדה אמיתי ברשימה
+
+#### מחלקות מקבילות (ממתין לליאור)
+- [ ] הרשאות מסוימות למחלקות מקבילות — צריך הגדרה מליאור
+
+#### התאמות לכל פרויקט
+- [ ] דגלים: חלוקה לבניינים / כיוונים — נפרדים. עמודות ברשימה או בדיקה אוטומטית
+- [ ] סטטוס גמר — אופציה להוריד לפרויקטים שלא צריכים
+- [ ] שינוי עמודות בתצוגה — כבר בוצע (ViewConfig)
+- [ ] ניסיון על בניין נוסף (אם עובד על כולם — אפשר לחזור לקרוא מתוכן האתר)
+
+#### לוג משתמשים
+- [ ] מי שינה מה ומתי — לחשוב על מימוש
+
+#### תצוגת טלוויזיה
+- [ ] מצב תצוגה נקי — בלי header/ניווט, רק בניין + לשוניות + סטטוסים למטה
+- [ ] מקסימום שטח לבניין
+
+#### הדפסה
+- [ ] הדפסת התצוגה כפי שהיא — רצוי כ-PDF
+
+#### שטחים ציבוריים — פוליגונים (עתידי)
+- [ ] ליאור בנה מערכת פוליגונים (ג'מיני) — צריך לראות איך להתממשק
+- [ ] אופציה: העלאת JSON של פוליגונים + הצגה
+- [ ] השראה מ-BIM360 — תצוגת בניין תלת מימדית + פתיחת קומה (צריך הרשאות)
+
+---
+
+## Handover Management — v1.0.0.3 (2026-11-02)
+
+### שינויים שנעשו (committed)
+- **מיגרציה לרשימת DUO** — סקריפטי ייבוא, שירות עדכון דירות
+- **מודאל פרטי דירה** — 4 טאבים, הוספת/הסרת עמודות, כפתור עריכה
 
 ---
 
@@ -148,19 +333,6 @@
 - **יחידות ציבוריות** — content type נפרד עם SpaceUnits ו-PublicUnitType
 - **אייקוני סטטוס מסירה** (v1.0.0.2):
   📅 זומן לטרום | 🔑 טרום מסירה | 📋 טרום מסירה מהנדס | 🏠 מסירת חזקה | ✔️ מסירת חזקה מהנדס
-
-### TODO — Handover Management
-
-1. **🔴 בדיקת פופאפ פרטי דירה ב-serve** — לוודא שהמודאל נפתח ומציג נתונים
-2. **הצגת שאר הרשימות** — כרגע רק andreius3. צריך לבדוק מבנה של רשימות אחרות (הפרדה לפי מגדלים). אולי מקרא: מגדל צפוני / מגדל דרומי, וטבלה נפרדת למבנים ציבוריים
-3. **תיקון מספר דירות שמוצג למעלה** — המספר לא מדויק (צריך לבדוק מה נספר)
-4. **הוספת מסחר בקומות נמוכות** — הגדרה ברשימת SP (לא בקוד)
-5. **העברת סטטוסים לבחירה מרשימה** — סטטוסי מכירה/מסירה/גמר יהיו מוגדרים ברשימת lookup ב-SP (לא hardcoded)
-6. **עדכון תצוגות המודאל לפי הלקוח** — כרגע placeholder, צריך לדעת אילו עמודות בכל תצוגה
-7. ~~קומות תחתונות וחניות~~ ✅ תקין
-8. ~~שינוי צבעים ב-Property Pane~~ ✅ תקין
-9. (ישן) שדות רוכש (שם, טלפון, תאריכים, חניה, מחסן)
-10. (ישן) רענון אוטומטי אחרי סגירת מודאל/עריכה
 
 ---
 

@@ -24,6 +24,7 @@ export interface ITemplatePickerProps {
   sp: SPFI;
   templateTypesListTitle: string;
   templateLinksListTitle: string;
+  displayMode: "templates" | "refresh";
 }
 
 type ViewState = "types" | "templates";
@@ -57,11 +58,21 @@ export default function ContractsTemplates(props: ITemplatePickerProps) {
   const [migrationStatus, setMigrationStatus] = React.useState("");
   const [migrating, setMigrating] = React.useState(false);
 
+  // Lookup linking state
+  const [linkStatus, setLinkStatus] = React.useState("");
+  const [linking, setLinking] = React.useState(false);
+
+
   const [view, setView] = React.useState<ViewState>("types");
   const [selectedType, setSelectedType] = React.useState<ITemplateType | undefined>();
   const [search, setSearch] = React.useState("");
 
+  // Load templates only in templates mode
   React.useEffect(() => {
+    if (props.displayMode === "refresh") {
+      setLoading(false);
+      return;
+    }
     (async () => {
       try {
         setLoading(true);
@@ -80,7 +91,43 @@ export default function ContractsTemplates(props: ITemplatePickerProps) {
         setLoading(false);
       }
     })();
-  }, [service]);
+  }, [service, props.displayMode]);
+
+  // Background: silently link unlinked documents to FieldsUpdateHelper
+  // Runs twice immediately (back-to-back), then every 60 seconds
+  React.useEffect(() => {
+    let cancelled = false;
+    let intervalId: ReturnType<typeof setInterval> | undefined;
+
+    console.log("%c[LINK-EFFECT] useEffect triggered, starting link cycle", "background: #0078d4; color: white; padding: 2px 6px; border-radius: 3px;");
+
+    const runLink = async (label: string): Promise<void> => {
+      console.log(`%c[LINK-EFFECT] ${label}`, "background: #5c2d91; color: white; padding: 2px 6px; border-radius: 3px;");
+      try {
+        const migrationService = new HelperMigrationService(props.sp);
+        await migrationService.linkUnlinkedSilently();
+      } catch (e) {
+        console.warn("[linkUnlinkedSilently] error:", e);
+      }
+    };
+
+    (async () => {
+      // First run
+      await runLink("Run #1 (immediate)");
+      if (cancelled) return;
+      // Second run immediately after
+      await runLink("Run #2 (immediate retry)");
+      if (cancelled) return;
+      // Then every 60 seconds
+      console.log("%c[LINK-EFFECT] Starting 60s interval", "background: #0078d4; color: white; padding: 2px 6px; border-radius: 3px;");
+      intervalId = setInterval(() => runLink("Run (interval)"), 60_000);
+    })();
+
+    return () => {
+      cancelled = true;
+      if (intervalId) clearInterval(intervalId);
+    };
+  }, [props.sp]);
 
   const onSelectType = (t: ITemplateType) => {
     setSelectedType(t);
@@ -150,6 +197,21 @@ export default function ContractsTemplates(props: ITemplatePickerProps) {
     }
   };
 
+  const onLinkLookup = async (): Promise<void> => {
+    if (!confirm("לקשר את עמודת Data בספרייה לפריטים ב-FieldsUpdateHelper?")) return;
+    setLinking(true);
+    setLinkStatus("מתחיל...");
+    try {
+      const service = new HelperMigrationService(props.sp);
+      const result = await service.linkLookup((msg) => setLinkStatus(msg));
+      setLinkStatus(`סיום! קושרו: ${result.linked}, דולגו: ${result.skipped}, שגיאות: ${result.errors}`);
+    } catch (e: any) {
+      setLinkStatus(`שגיאה: ${e.message}`);
+    } finally {
+      setLinking(false);
+    }
+  };
+
   const onMigrateToHelper = async (): Promise<void> => {
     if (!confirm("להעתיק נתונים מספריית המסמכים ל-FieldsUpdateHelper?\nפריטים קיימים יעודכנו, חדשים ייווצרו.")) return;
     setMigrating(true);
@@ -207,6 +269,22 @@ export default function ContractsTemplates(props: ITemplatePickerProps) {
     }
   };
   
+
+  // Refresh mode: show only a refresh button
+  if (props.displayMode === "refresh") {
+    return (
+      <div className={styles.templatePickerRoot}>
+        <div style={{ display: "flex", justifyContent: "center", padding: 16 }}>
+          <PrimaryButton
+            text="רענון דף"
+            iconProps={{ iconName: "Refresh" }}
+            onClick={() => window.location.reload()}
+            styles={{ root: { minWidth: 140 } }}
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={styles.templatePickerRoot}>
@@ -343,8 +421,8 @@ export default function ContractsTemplates(props: ITemplatePickerProps) {
           </div>
         </div>
       )}
-      {/* ====== מיגרציה ל-FieldsUpdateHelper ====== */}
-      {<div style={{ marginTop: 30, padding: 16, border: "2px dashed #0078d4", borderRadius: 4 }}>
+      {/* ====== כפתורי מיגרציה — מוסתרים (הושלמו). הקוד נשאר כדוגמה. ====== */}
+      {false && <div style={{ marginTop: 30, padding: 16, border: "2px dashed #0078d4", borderRadius: 4 }}>
         <div style={{ marginBottom: 8, fontWeight: 600, fontSize: 14 }}>מיגרציה: ספרייה → FieldsUpdateHelper</div>
         <DefaultButton
           text="התחל מיגרציה"
@@ -356,7 +434,20 @@ export default function ContractsTemplates(props: ITemplatePickerProps) {
             {migrationStatus}
           </div>
         )}
+        <div style={{ marginTop: 16 }}>
+          <DefaultButton
+            text="קשר עמודת Data"
+            onClick={onLinkLookup}
+            disabled={linking || loading}
+          />
+          {linkStatus && (
+            <div style={{ marginTop: 8, fontSize: 13, color: linking ? "#107c10" : "#333", whiteSpace: "pre-wrap" }}>
+              {linkStatus}
+            </div>
+          )}
+        </div>
       </div>}
+
 
       {/* ====== ייבוא זמני — מוסתר ======
        * כפתורי ייבוא ספקים + ערכי מדד. הועברו בהצלחה (2026-10-05):

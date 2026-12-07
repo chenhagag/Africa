@@ -6,6 +6,7 @@ build.addSuppression(`Warning - [sass] The local CSS class 'ms-Grid' is not came
 build.addSuppression(/Warning - \[lint\].*/);
 build.addSuppression(/Warning - lint -.*/);
 build.addSuppression(/Warning - tslint -.*/);
+build.addSuppression(/Error - \[lint\].*/);
 
 var getTasks = build.rig.getTasks;
 build.rig.getTasks = function () {

@@ -205,6 +205,17 @@ Moving add-in hosting from `https://knowedge.co.il/matrix/downloads/` to `https:
 - Updated `taskpane.ts` — MSAL redirectUri
 - **Pending:** upload dist/ files, update Azure AD redirect URI, deploy manifest via M365 Admin Center on customer tenant
 
+## Library→Helper Migration Fix (November 2 2026)
+Migrating contract data from SP library to FieldsUpdateHelper list (via HelperMigrationService in ContractTemplates SPFx).
+
+### Bugs fixed:
+1. **Library name wrong** — `"Shared Documents"` → `"ContractsDocs"` in both `HelperMigrationService.ts` and `ContractsTemplates.tsx` (targetFolder). Caused 404 error.
+2. **`partyAName` column doesn't exist** — removed from `FIELDS_TO_COPY` and from Add-in `saveToHelper`. Column was never created in the new library; `recipient` covers the same data.
+3. **`SiteName` vs `siteName` mismatch** — library column is `SiteName` but Helper list column is `siteName`. Added `LIBRARY_TO_HELPER` mapping to translate field names when writing to Helper. Without this, 402/422 items failed with InvalidClientQueryException.
+
+### Result:
+Migration runs successfully after all three fixes.
+
 ## Notes
 - `ContractTemplates/New Templates/` is the source of truth — do NOT delete
 - Add-in being migrated to `https://m.res.afi-g.com/contracts/` — upload BOTH `dist/taskpane.js` AND `dist/taskpane.html` after `npm run build`

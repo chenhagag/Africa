@@ -17,9 +17,6 @@ export class TemplateService {
   ) {}
 
   public async getTypes(): Promise<ITemplateType[]> {
-
-    debugger;
-
     const items = await this.sp.web.lists
       .getByTitle(this.typesListTitle)
       .items.select("Id", "Title", "SortOrder")
@@ -30,9 +27,6 @@ export class TemplateService {
   }
 
   public async getAllTemplates(): Promise<ITemplateLink[]> {
-
-    debugger;
-
     const selectFields = [
       "Id",
       "Title",
@@ -65,8 +59,8 @@ export class TemplateService {
 
   public async createDocFromTemplateBlob(params: {
     templateServerRelativeUrl: string;
-    targetFolderServerRelativeUrl: string; 
-    newFileName: string;                   
+    targetFolderServerRelativeUrl: string;
+    newFileName: string;
   }): Promise<{ newFileServerRelativeUrl: string }> {
     const { templateServerRelativeUrl, targetFolderServerRelativeUrl, newFileName } = params;
 
@@ -80,7 +74,6 @@ export class TemplateService {
     // 2) upload: try addUsingPath if exists in this PnP version
     const folderAny: any = this.sp.web.getFolderByServerRelativePath(targetFolderServerRelativeUrl) as any;
 
-    // PnP versions differ; some expose folder.files.addUsingPath(...)
     if (folderAny?.files?.addUsingPath) {
       const res: any = await folderAny.files.addUsingPath(newFileName, blob, { Overwrite: false });
       const url = res?.data?.ServerRelativeUrl || targetFileServerRelativeUrl;
