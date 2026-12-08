@@ -1,11 +1,11 @@
 import * as React from 'react';
 import styles from './HandoverManagment.module.scss';
-import { BuildingService, IFieldInfo } from '../services/BuildingService';
+import { BuildingService, IFieldInfo, ISpecFile, UserRole, IStatusConfig } from '../services/BuildingService';
 import { Icon } from '@fluentui/react/lib/Icon';
 import { Spinner, SpinnerSize } from '@fluentui/react/lib/Spinner';
 import type { IApartment } from './IHandoverManagmentProps';
 
-type ViewKey = 'general' | 'sales' | 'handover' | 'suppliers';
+type ViewKey = 'general' | 'sales' | 'handover' | 'specs';
 
 interface IViewConfig {
   key: ViewKey;
@@ -19,25 +19,25 @@ const VIEW_CONFIGS: IViewConfig[] = [
     key: 'general',
     label: 'כללי',
     icon: 'Info',
-    defaultFields: ['msrAppNum', 'Title', 'Floor', 'Tower', 'ApartmentType', 'Rooms', 'Standard', 'ShadowNumber']
+    defaultFields: ['msrAppNum', 'Floor', 'Tower', 'ApartmentType', 'Rooms', 'msrAppStatus', 'msrCntrctDlvryDate']
   },
   {
     key: 'sales',
     label: 'מכירה ורוכש',
     icon: 'Money',
-    defaultFields: ['msrAppStatus', 'BuyerName', 'BuyerPhone', 'BuyerEmail', 'SaleDate', 'ContractNumber']
+    defaultFields: ['msrNames', 'msrOwner', 'msrID_Passport', 'msPrkngRoof', 'msrPrkngOpen', 'msrMahsan', 'msrPwrAttrny', 'msrNotarialPOA']
   },
   {
     key: 'handover',
     label: 'מסירה וגמר',
     icon: 'TaskManager',
-    defaultFields: ['HandoverStatus', 'FinishStatus', 'HandoverDate', 'PreHandoverDate', 'EngineerDate', 'Remarks']
+    defaultFields: ['HandoverStatus', 'FinishStatus', 'msrDlvryDate', 'msrUpdatedDlvry', 'msrSprvsrApproval', 'msrSprvsr1', 'msrYsmAprvl', 'msrRemarks1']
   },
   {
-    key: 'suppliers',
-    label: 'ספקים וקבלנים',
-    icon: 'People',
-    defaultFields: ['Contractor', 'ContractorPhone', 'Electrician', 'Plumber', 'ACTechnician', 'SupplierRemarks']
+    key: 'specs',
+    label: 'מפרטים ותכניות',
+    icon: 'Documentation',
+    defaultFields: []
   }
 ];
 
@@ -50,10 +50,18 @@ const EXCLUDED_FIELDS = new Set([
   'ID', 'Id'
 ]);
 
+// Map field internal names to status config categories
+const STATUS_FIELD_MAP: Record<string, keyof IStatusConfig> = {
+  'msrAppStatus': 'sale',
+  'HandoverStatus': 'handover',
+  'FinishStatus': 'finish'
+};
+
 interface IApartmentDetailsModalProps {
   apartment: IApartment;
   service: BuildingService;
   listName: string;
+  statusConfig: IStatusConfig;
   onDismiss: () => void;
 }
 
@@ -65,9 +73,22 @@ interface IApartmentDetailsModalState {
   error: string;
   viewFields: Record<ViewKey, string[]>;
   showFieldPicker: boolean;
+  approved: boolean;
+  specFiles: ISpecFile[];
+  specsLoading: boolean;
+  editingField: string | null;
+  editValue: string;
+  saving: boolean;
+  saveError: string;
+  userRole: UserRole;
+  uploading: boolean;
+  uploadSuccess: string;
+  inspectorFiles: ISpecFile[];
+  inspectorFilesLoading: boolean;
 }
 
 export default class ApartmentDetailsModal extends React.Component<IApartmentDetailsModalProps, IApartmentDetailsModalState> {
+  private _fileInputRef = React.createRef<HTMLInputElement>();
 
   constructor(props: IApartmentDetailsModalProps) {
     super(props);
@@ -84,7 +105,19 @@ export default class ApartmentDetailsModal extends React.Component<IApartmentDet
       loading: true,
       error: '',
       viewFields,
-      showFieldPicker: false
+      showFieldPicker: false,
+      approved: false,
+      specFiles: [],
+      specsLoading: false,
+      editingField: null,
+      editValue: '',
+      saving: false,
+      saveError: '',
+      userRole: 'viewer',
+      uploading: false,
+      uploadSuccess: '',
+      inspectorFiles: [],
+      inspectorFilesLoading: false
     };
   }
 
@@ -93,10 +126,32 @@ export default class ApartmentDetailsModal extends React.Component<IApartmentDet
 
     Promise.all([
       service.getItemAllFields(listName, apartment.id),
-      service.getListFields(listName)
+      service.getListFields(listName),
+      service.getViewConfig(listName),
+      service.getUserRole(listName)
     ])
-      .then(([itemData, listFields]) => {
-        this.setState({ itemData, listFields, loading: false });
+      .then(([itemData, listFields, savedConfig, userRole]) => {
+        // Merge saved view config with defaults
+        const viewFields = { ...this.state.viewFields };
+        (Object.keys(savedConfig) as ViewKey[]).forEach(key => {
+          if (savedConfig[key] && savedConfig[key].length > 0) {
+            viewFields[key] = savedConfig[key];
+          }
+        });
+
+        this.setState({ itemData, listFields, viewFields, userRole, loading: false });
+
+        // Load spec files by building (listName) + model (ApartmentType)
+        const model = String((itemData as Record<string, unknown>).ApartmentType || apartment.apartmentType || '');
+        if (model) {
+          this.setState({ specsLoading: true });
+          service.getSpecFiles(listName, model)
+            .then(specFiles => this.setState({ specFiles, specsLoading: false }))
+            .catch(() => this.setState({ specsLoading: false }));
+        }
+
+        // Load inspector files for this apartment
+        this._loadInspectorFiles();
       })
       .catch(err => {
         this.setState({ error: `שגיאה בטעינת נתונים: ${err.message}`, loading: false });
@@ -112,7 +167,13 @@ export default class ApartmentDetailsModal extends React.Component<IApartmentDet
     if (value === null || value === undefined || value === '') return '—';
     if (typeof value === 'boolean') return value ? 'כן' : 'לא';
     if (typeof value === 'object') return JSON.stringify(value);
-    return String(value);
+    // Format ISO dates nicely: 2026-01-15T00:00:00Z → 15/01/2026
+    var str = String(value);
+    if (/^\d{4}-\d{2}-\d{2}T/.test(str)) {
+      var parts = str.substring(0, 10).split('-');
+      return parts[2] + '/' + parts[1] + '/' + parts[0];
+    }
+    return str;
   }
 
   private _getAvailableFields(): IFieldInfo[] {
@@ -129,6 +190,7 @@ export default class ApartmentDetailsModal extends React.Component<IApartmentDet
     const updated = { ...viewFields };
     updated[activeView] = [...updated[activeView], internalName];
     this.setState({ viewFields: updated, showFieldPicker: false });
+    this.props.service.saveViewConfig(this.props.listName, activeView, updated[activeView]).catch(() => { /* silent */ });
   }
 
   private _removeField(internalName: string): void {
@@ -136,6 +198,133 @@ export default class ApartmentDetailsModal extends React.Component<IApartmentDet
     const updated = { ...viewFields };
     updated[activeView] = updated[activeView].filter(f => f !== internalName);
     this.setState({ viewFields: updated });
+    this.props.service.saveViewConfig(this.props.listName, activeView, updated[activeView]).catch(() => { /* silent */ });
+  }
+
+  private _getStatusOptions(fieldName: string): string[] | null {
+    const category = STATUS_FIELD_MAP[fieldName];
+    if (!category) return null;
+    const options = this.props.statusConfig[category];
+    return options && options.length > 0 ? options : null;
+  }
+
+  private _isDateField(fieldName: string): boolean {
+    var field = this.state.listFields.find(function(f) { return f.InternalName === fieldName; });
+    return !!field && field.TypeAsString === 'DateTime';
+  }
+
+  private _toDateInputValue(value: unknown): string {
+    if (!value) return '';
+    var str = String(value);
+    // ISO format: 2026-01-15T00:00:00Z → 2026-01-15
+    if (str.length >= 10) return str.substring(0, 10);
+    return str;
+  }
+
+  private _startEdit(fieldName: string): void {
+    var currentValue = this.state.itemData ? this.state.itemData[fieldName] : '';
+    var editValue = '';
+    if (currentValue !== null && currentValue !== undefined) {
+      editValue = this._isDateField(fieldName) ? this._toDateInputValue(currentValue) : String(currentValue);
+    }
+    this.setState({
+      editingField: fieldName,
+      editValue: editValue,
+      saveError: ''
+    });
+  }
+
+  private _cancelEdit(): void {
+    this.setState({ editingField: null, editValue: '', saveError: '' });
+  }
+
+  private _saveEdit(): void {
+    const { editingField, editValue, itemData } = this.state;
+    if (!editingField || !itemData) return;
+
+    const { service, listName, apartment } = this.props;
+    this.setState({ saving: true, saveError: '' });
+
+    // Convert date value to ISO for SharePoint
+    var saveValue: unknown = editValue;
+    if (this._isDateField(editingField) && editValue) {
+      saveValue = editValue + 'T00:00:00Z';
+    } else if (this._isDateField(editingField) && !editValue) {
+      saveValue = null;
+    }
+
+    var fieldDisplayName = this._getFieldDisplayName(editingField);
+
+    service.updateItemField(listName, apartment.id, editingField, saveValue)
+      .then(() => {
+        const updatedData = { ...itemData };
+        updatedData[editingField] = saveValue;
+        this.setState({
+          itemData: updatedData,
+          editingField: null,
+          editValue: '',
+          saving: false,
+          saveError: ''
+        });
+      })
+      .catch(err => {
+        this.setState({
+          saveError: 'שגיאה בהזנת נתונים בעמודה "' + fieldDisplayName + '": ' + (err.message || 'שגיאה לא ידועה'),
+          saving: false
+        });
+      });
+  }
+
+  private _onEditKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
+    if (e.key === 'Enter') {
+      this._saveEdit();
+    } else if (e.key === 'Escape') {
+      this._cancelEdit();
+    }
+  }
+
+  private _loadInspectorFiles(): void {
+    const { service, listName, apartment } = this.props;
+    this.setState({ inspectorFilesLoading: true });
+    service.getInspectorFiles(listName, String(apartment.apartmentNumber))
+      .then(inspectorFiles => this.setState({ inspectorFiles, inspectorFilesLoading: false }))
+      .catch(() => this.setState({ inspectorFilesLoading: false }));
+  }
+
+  private _onUploadClick = (): void => {
+    if (this._fileInputRef.current) {
+      this._fileInputRef.current.click();
+    }
+  }
+
+  private _onFileSelected = (e: React.ChangeEvent<HTMLInputElement>): void => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+
+    const { service, listName, apartment } = this.props;
+    this.setState({ uploading: true, uploadSuccess: '', error: '' });
+
+    service.uploadInspectorFile(listName, String(apartment.apartmentNumber), file)
+      .then(() => {
+        this.setState({ uploading: false, uploadSuccess: `הקובץ "${file.name}" הועלה בהצלחה` });
+        if (this._fileInputRef.current) this._fileInputRef.current.value = '';
+        // Refresh file list
+        this._loadInspectorFiles();
+      })
+      .catch(err => {
+        this.setState({ uploading: false, error: `שגיאה בהעלאת קובץ: ${err.message}` });
+        if (this._fileInputRef.current) this._fileInputRef.current.value = '';
+      });
+  }
+
+  private _getFileIcon(fileName: string): string {
+    const ext = fileName.split('.').pop()?.toLowerCase() || '';
+    if (ext === 'pdf') return 'PDF';
+    if (ext === 'doc' || ext === 'docx') return 'WordDocument';
+    if (ext === 'xls' || ext === 'xlsx') return 'ExcelDocument';
+    if (ext === 'png' || ext === 'jpg' || ext === 'jpeg' || ext === 'gif' || ext === 'bmp') return 'FileImage';
+    if (ext === 'dwg' || ext === 'dxf') return 'Design';
+    return 'Page';
   }
 
   private _onEditClick = (): void => {
@@ -156,9 +345,16 @@ export default class ApartmentDetailsModal extends React.Component<IApartmentDet
 
   public render(): React.ReactElement {
     const { apartment, onDismiss } = this.props;
-    const { activeView, itemData, loading, error, viewFields, showFieldPicker } = this.state;
-    const currentFields = viewFields[activeView];
+    const { activeView, itemData, loading, error, viewFields, showFieldPicker, userRole, listFields } = this.state;
+    // Filter out fields that don't exist in the actual list
+    const validFieldNames = new Set(listFields.map(f => f.InternalName));
+    const currentFields = viewFields[activeView].filter(f => validFieldNames.has(f));
     const availableFields = this._getAvailableFields();
+
+    // Permission logic
+    const canEditFields = userRole === 'manager' || (userRole === 'inspector' && activeView === 'handover');
+    const canManageColumns = userRole === 'manager';
+    const canOpenEditForm = userRole === 'manager';
 
     return (
       <div className={styles.modalOverlay} onClick={this._onOverlayClick}>
@@ -174,10 +370,12 @@ export default class ApartmentDetailsModal extends React.Component<IApartmentDet
               </span>
             </div>
             <div className={styles.modalHeaderActions}>
-              <button className={styles.modalEditBtn} onClick={this._onEditClick} title="עריכת פריט">
-                <Icon iconName="Edit" />
-                <span>עריכה</span>
-              </button>
+              {canOpenEditForm && (
+                <button className={styles.modalEditBtn} onClick={this._onEditClick} title="עריכת פריט">
+                  <Icon iconName="Edit" />
+                  <span>עריכה</span>
+                </button>
+              )}
               <button className={styles.modalCloseBtn} onClick={onDismiss} title="סגירה">
                 <Icon iconName="Cancel" />
               </button>
@@ -210,62 +408,239 @@ export default class ApartmentDetailsModal extends React.Component<IApartmentDet
 
             {!loading && !error && itemData && (
               <>
-                <table className={styles.modalFieldsTable}>
-                  <tbody>
-                    {currentFields.map(fieldName => (
-                      <tr key={fieldName} className={styles.modalFieldRow}>
-                        <td className={styles.modalFieldLabel}>
-                          {this._getFieldDisplayName(fieldName)}
-                        </td>
-                        <td className={styles.modalFieldValue}>
-                          {this._formatFieldValue(itemData[fieldName])}
-                        </td>
-                        <td className={styles.modalFieldRemove}>
-                          <button
-                            className={styles.modalRemoveFieldBtn}
-                            onClick={() => this._removeField(fieldName)}
-                            title="הסר עמודה"
-                          >
-                            <Icon iconName="Cancel" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-
-                {/* Add columns button */}
-                <div className={styles.modalAddFieldSection}>
-                  <button
-                    className={styles.modalAddFieldBtn}
-                    onClick={() => this.setState({ showFieldPicker: !showFieldPicker })}
-                  >
-                    <Icon iconName="Add" />
-                    <span>הוספת עמודות</span>
-                  </button>
-
-                  {showFieldPicker && (
-                    <div className={styles.fieldPickerDropdown}>
-                      <div className={styles.fieldPickerTitle}>בחר עמודה להוספה:</div>
-                      <div className={styles.fieldPickerList}>
-                        {availableFields.length === 0 && (
-                          <div className={styles.fieldPickerEmpty}>אין עמודות נוספות זמינות</div>
-                        )}
-                        {availableFields.map(field => (
-                          <button
-                            key={field.InternalName}
-                            className={styles.fieldPickerItem}
-                            onClick={() => this._addField(field.InternalName)}
-                          >
-                            <Icon iconName="Add" className={styles.fieldPickerItemIcon} />
-                            <span>{field.Title}</span>
-                            <span className={styles.fieldPickerItemType}>({field.TypeAsString})</span>
-                          </button>
-                        ))}
+                {activeView === 'specs' ? (
+                  <div className={styles.specsTab}>
+                    {this.state.specsLoading && (
+                      <div className={styles.modalLoading}>
+                        <Spinner size={SpinnerSize.small} label="טוען מפרטים..." />
                       </div>
-                    </div>
-                  )}
-                </div>
+                    )}
+                    {!this.state.specsLoading && this.state.specFiles.length === 0 && (
+                      <div className={styles.modalEmptyPlaceholder}>
+                        <Icon iconName="Documentation" className={styles.modalEmptyIcon} />
+                        <div className={styles.modalEmptyText}>לא נמצאו מפרטים ותכניות לדגם זה</div>
+                      </div>
+                    )}
+                    {!this.state.specsLoading && this.state.specFiles.length > 0 && (
+                      <table className={styles.modalFieldsTable}>
+                        <tbody>
+                          {this.state.specFiles.map(file => (
+                            <tr key={file.id} className={styles.modalFieldRow}>
+                              <td className={styles.specFileIcon}>
+                                <Icon iconName={this._getFileIcon(file.name)} />
+                              </td>
+                              <td className={styles.modalFieldValue}>
+                                <a href={file.url} target="_blank" rel="noopener noreferrer" className={styles.specFileLink}>
+                                  {file.name}
+                                </a>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <table className={styles.modalFieldsTable}>
+                      <tbody>
+                        {currentFields.map(fieldName => {
+                          const isEditing = this.state.editingField === fieldName;
+                          const statusOptions = this._getStatusOptions(fieldName);
+                          const isDate = this._isDateField(fieldName);
+                          return (
+                            <tr key={fieldName} className={styles.modalFieldRow}>
+                              <td className={styles.modalFieldLabel}>
+                                {this._getFieldDisplayName(fieldName)}
+                              </td>
+                              <td className={styles.modalFieldValue}>
+                                {isEditing ? (
+                                  <>
+                                    <div className={styles.inlineEditContainer}>
+                                      {statusOptions ? (
+                                        <select
+                                          className={styles.inlineEditInput}
+                                          value={this.state.editValue}
+                                          onChange={e => this.setState({ editValue: e.target.value, saveError: '' })}
+                                          autoFocus
+                                          disabled={this.state.saving}
+                                        >
+                                          <option value="">— בחר —</option>
+                                          {statusOptions.map(function(opt) {
+                                            return <option key={opt} value={opt}>{opt}</option>;
+                                          })}
+                                        </select>
+                                      ) : isDate ? (
+                                        <input
+                                          type="date"
+                                          className={styles.inlineEditInput}
+                                          value={this.state.editValue}
+                                          onChange={e => this.setState({ editValue: e.target.value, saveError: '' })}
+                                          onKeyDown={this._onEditKeyDown}
+                                          autoFocus
+                                          disabled={this.state.saving}
+                                        />
+                                      ) : (
+                                        <input
+                                          className={styles.inlineEditInput}
+                                          value={this.state.editValue}
+                                          onChange={e => this.setState({ editValue: e.target.value, saveError: '' })}
+                                          onKeyDown={this._onEditKeyDown}
+                                          autoFocus
+                                          disabled={this.state.saving}
+                                        />
+                                      )}
+                                      <button
+                                        className={styles.inlineEditSave}
+                                        onClick={() => this._saveEdit()}
+                                        disabled={this.state.saving}
+                                        title="שמור"
+                                      >
+                                        <Icon iconName={this.state.saving ? 'Sync' : 'Accept'} />
+                                      </button>
+                                      <button
+                                        className={styles.inlineEditCancel}
+                                        onClick={() => this._cancelEdit()}
+                                        disabled={this.state.saving}
+                                        title="ביטול"
+                                      >
+                                        <Icon iconName="Cancel" />
+                                      </button>
+                                    </div>
+                                    {this.state.saveError && (
+                                      <div className={styles.inlineEditError}>{this.state.saveError}</div>
+                                    )}
+                                  </>
+                                ) : (
+                                  <div className={styles.fieldValueWithEdit}>
+                                    <span>{this._formatFieldValue(itemData[fieldName])}</span>
+                                    {canEditFields && (
+                                      <button
+                                        className={styles.inlineEditBtn}
+                                        onClick={() => this._startEdit(fieldName)}
+                                        title="ערוך שדה"
+                                      >
+                                        <Icon iconName="Edit" />
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </td>
+                              {canManageColumns && (
+                                <td className={styles.modalFieldRemove}>
+                                  <button
+                                    className={styles.modalRemoveFieldBtn}
+                                    onClick={() => this._removeField(fieldName)}
+                                    title="הסר עמודה"
+                                  >
+                                    <Icon iconName="Cancel" />
+                                  </button>
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+
+                    {/* Handover tab extras */}
+                    {activeView === 'handover' && (
+                      <>
+                        <div className={styles.approvalToggleSection}>
+                          <button
+                            className={`${styles.approvalToggleBtn}${this.state.approved ? ` ${styles.approvalToggleActive}` : ''}`}
+                            onClick={() => this.setState({ approved: !this.state.approved })}
+                          >
+                            <Icon iconName={this.state.approved ? 'CheckboxComposite' : 'Checkbox'} />
+                            <span>{this.state.approved ? 'יש אישור' : 'אין אישור'}</span>
+                          </button>
+                        </div>
+                        {(userRole === 'manager' || userRole === 'inspector') && (
+                          <div className={styles.uploadSection}>
+                            <input
+                              type="file"
+                              ref={this._fileInputRef}
+                              style={{ display: 'none' }}
+                              onChange={this._onFileSelected}
+                            />
+                            <button
+                              className={styles.uploadBtn}
+                              onClick={this._onUploadClick}
+                              disabled={this.state.uploading}
+                              title="העלאת מסמך"
+                            >
+                              <Icon iconName={this.state.uploading ? 'Sync' : 'Upload'} />
+                              <span>{this.state.uploading ? 'מעלה...' : 'העלאת מסמך'}</span>
+                            </button>
+                            {this.state.uploadSuccess && (
+                              <div className={styles.uploadSuccess}>{this.state.uploadSuccess}</div>
+                            )}
+                            {/* Inspector files list */}
+                            {this.state.inspectorFilesLoading && (
+                              <Spinner size={SpinnerSize.small} label="טוען קבצים..." />
+                            )}
+                            {!this.state.inspectorFilesLoading && this.state.inspectorFiles.length > 0 && (
+                              <div className={styles.inspectorFilesList}>
+                                <div className={styles.inspectorFilesTitle}>קבצים מצורפים:</div>
+                                <table className={styles.modalFieldsTable}>
+                                  <tbody>
+                                    {this.state.inspectorFiles.map(file => (
+                                      <tr key={file.id} className={styles.modalFieldRow}>
+                                        <td className={styles.specFileIcon}>
+                                          <Icon iconName={this._getFileIcon(file.name)} />
+                                        </td>
+                                        <td className={styles.modalFieldValue}>
+                                          <a href={file.url} target="_blank" rel="noopener noreferrer" className={styles.specFileLink}>
+                                            {file.name}
+                                          </a>
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    )}
+
+                    {/* Add columns button — manager only */}
+                    {canManageColumns && (
+                      <div className={styles.modalAddFieldSection}>
+                        <button
+                          className={styles.modalAddFieldBtn}
+                          onClick={() => this.setState({ showFieldPicker: !showFieldPicker })}
+                        >
+                          <Icon iconName="Add" />
+                          <span>הוספת עמודות</span>
+                        </button>
+
+                        {showFieldPicker && (
+                          <div className={styles.fieldPickerDropdown}>
+                            <div className={styles.fieldPickerTitle}>בחר עמודה להוספה:</div>
+                            <div className={styles.fieldPickerList}>
+                              {availableFields.length === 0 && (
+                                <div className={styles.fieldPickerEmpty}>אין עמודות נוספות זמינות</div>
+                              )}
+                              {availableFields.map(field => (
+                                <button
+                                  key={field.InternalName}
+                                  className={styles.fieldPickerItem}
+                                  onClick={() => this._addField(field.InternalName)}
+                                >
+                                  <Icon iconName="Add" className={styles.fieldPickerItemIcon} />
+                                  <span>{field.Title}</span>
+                                  <span className={styles.fieldPickerItemType}>({field.TypeAsString})</span>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
               </>
             )}
           </div>

@@ -1,24 +1,17 @@
 import * as React from 'react';
 import styles from './HandoverManagment.module.scss';
-import type { IHandoverManagmentProps, IApartment } from './IHandoverManagmentProps';
-import { BuildingService } from '../services/BuildingService';
+import type { IHandoverManagmentProps, IApartment, DivideMode } from './IHandoverManagmentProps';
+import { BuildingService, IStatusConfig } from '../services/BuildingService';
 import { ComboBox, IComboBoxOption, IComboBox } from '@fluentui/react/lib/ComboBox';
 import { Spinner, SpinnerSize } from '@fluentui/react/lib/Spinner';
 import { Icon } from '@fluentui/react/lib/Icon';
 import ApartmentDetailsModal from './ApartmentDetailsModal';
 
-const SALE_STATUSES = ['פנויה', 'מכורה', 'בעלים', 'הולד'];
-const FINISH_STATUSES_LEGEND = ['גמר מינימלי', 'גמר מלא סטנדרט', 'גמר מלא טיוב תכנון', 'דירת שיווק'];
+const DEFAULT_SALE_STATUSES = ['פנויה', 'מכורה', 'בעלים', 'הולד'];
+const DEFAULT_FINISH_STATUSES = ['גמר מינימלי', 'גמר מלא סטנדרט', 'גמר מלא טיוב תכנון', 'דירת שיווק'];
+const DEFAULT_HANDOVER_STATUSES = ['זומן לטרום', 'טרום מסירה', 'טרום מסירה מהנדס', 'מסירת חזקה', 'מסירת חזקה מהנדס'];
 
 type TabKey = 'towers' | 'summary' | 'handoverStatus' | 'typeBreakdown';
-
-const HANDOVER_STATUSES = [
-  'זומן לטרום',
-  'טרום מסירה',
-  'טרום מסירה מהנדס',
-  'מסירת חזקה',
-  'מסירת חזקה מהנדס'
-];
 
 const HANDOVER_ICONS: Record<string, string> = {
   'זומן לטרום': '📅',
@@ -28,6 +21,9 @@ const HANDOVER_ICONS: Record<string, string> = {
   'מסירת חזקה מהנדס': '✔️'
 };
 
+// Direction columns order (right-to-left visually, but in DOM left-to-right)
+const DIRECTION_ORDER = ['ימין', 'פנימי ימני', 'פנימי שמאלי', 'שמאל'];
+
 // Room groups order for type breakdown
 const ROOM_ORDER = [2, 3, 4, 5, 6];
 
@@ -35,6 +31,8 @@ interface IHandoverManagmentState {
   apartments: IApartment[];
   lists: IComboBoxOption[];
   selectedList: string;
+  divideMode: DivideMode;
+  statusConfig: IStatusConfig;
   loading: boolean;
   error: string;
   activeTab: TabKey;
@@ -51,6 +49,8 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
       apartments: [],
       lists: [],
       selectedList: props.listName,
+      divideMode: 'Buildings',
+      statusConfig: {},
       loading: true,
       error: '',
       activeTab: 'towers',
@@ -72,8 +72,13 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
   private _loadLists(): void {
     this._service.getLists()
       .then(lists => {
-        const options: IComboBoxOption[] = lists.map(l => ({ key: l.Title, text: l.Title }));
-        this.setState({ lists: options }, () => this._loadApartments());
+        const options: IComboBoxOption[] = lists.map(l => ({
+          key: l.Title,
+          text: l.Title
+        }));
+        const divideMode = this._service.getDivideMode(this.state.selectedList);
+        const statusConfig = this._service.getStatusConfig(this.state.selectedList);
+        this.setState({ lists: options, divideMode, statusConfig }, () => this._loadApartments());
       })
       .catch(err => {
         this.setState({ error: `שגיאה בטעינת רשימות: ${err.message}`, loading: false });
@@ -98,11 +103,41 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
       });
   }
 
+  private _getSaleStatuses(): string[] {
+    return this.state.statusConfig.sale || DEFAULT_SALE_STATUSES;
+  }
+
+  private _getFinishStatuses(): string[] {
+    return this.state.statusConfig.finish || DEFAULT_FINISH_STATUSES;
+  }
+
+  private _getHandoverStatuses(): string[] {
+    return this.state.statusConfig.handover || DEFAULT_HANDOVER_STATUSES;
+  }
+
+  private _hasSaleStatus(): boolean {
+    const cfg = this.state.statusConfig;
+    // If StatusManagement is empty (no categories defined), show all defaults
+    return !cfg.sale && !cfg.finish && !cfg.handover || !!cfg.sale;
+  }
+
+  private _hasFinishStatus(): boolean {
+    const cfg = this.state.statusConfig;
+    return !cfg.sale && !cfg.finish && !cfg.handover || !!cfg.finish;
+  }
+
+  private _hasHandoverStatus(): boolean {
+    const cfg = this.state.statusConfig;
+    return !cfg.sale && !cfg.finish && !cfg.handover || !!cfg.handover;
+  }
+
   private _getApartmentColor(apt: IApartment): string {
+    if (!this._hasSaleStatus()) return '#BDBDBD';
     return this.props.saleColors[apt.saleStatus] || this.props.saleColors['_default'] || '#BDBDBD';
   }
 
   private _getFinishOutline(apt: IApartment): string | undefined {
+    if (!this._hasFinishStatus()) return undefined;
     const color = this.props.finishColors[apt.finishStatus];
     return color ? `3px solid ${color}` : undefined;
   }
@@ -112,15 +147,18 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
     if (apt.apartmentType) lines.push(`טיפוס: ${apt.apartmentType}`);
     if (apt.rooms) lines.push(`חדרים: ${apt.rooms}`);
     if (apt.standard) lines.push(`סוג: ${apt.standard}`);
-    if (apt.saleStatus) lines.push(`מכירה: ${apt.saleStatus}`);
-    if (apt.handoverStatus) lines.push(`מסירה: ${apt.handoverStatus}`);
-    if (apt.finishStatus) lines.push(`גמר: ${apt.finishStatus}`);
+    if (this._hasSaleStatus() && apt.saleStatus) lines.push(`מכירה: ${apt.saleStatus}`);
+    if (this._hasHandoverStatus() && apt.handoverStatus) lines.push(`מסירה: ${apt.handoverStatus}`);
+    if (this._hasFinishStatus() && apt.finishStatus) lines.push(`גמר: ${apt.finishStatus}`);
     return lines.join('\n');
   }
 
   private _onListChange = (_event: React.FormEvent<IComboBox>, option?: IComboBoxOption): void => {
     if (option) {
-      this.setState({ selectedList: option.key as string }, () => this._loadApartments());
+      const listName = option.key as string;
+      const divideMode = this._service.getDivideMode(listName);
+      const statusConfig = this._service.getStatusConfig(listName);
+      this.setState({ selectedList: listName, divideMode, statusConfig }, () => this._loadApartments());
     }
   }
 
@@ -164,76 +202,68 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
     return { south, north, middle, unknown };
   }
 
-  private _buildSummary(apartments: IApartment[]): {
+
+  private _buildDynamicSummary(apts: IApartment[], saleStatuses: string[]): {
     types: string[];
-    south: Record<string, { available: number; sold: number; owner: number; hold: number; total: number }>;
-    north: Record<string, { available: number; sold: number; owner: number; hold: number; total: number }>;
-    totalSouth: { available: number; sold: number; owner: number; hold: number; total: number };
-    totalNorth: { available: number; sold: number; owner: number; hold: number; total: number };
-    totalProject: number;
+    counts: Record<string, Record<string, number>>;
+    totals: Record<string, number>;
   } {
-    const emptyCount = (): { available: number; sold: number; owner: number; hold: number; total: number } =>
-      ({ available: 0, sold: 0, owner: 0, hold: 0, total: 0 });
-
-    const south: Record<string, { available: number; sold: number; owner: number; hold: number; total: number }> = {};
-    const north: Record<string, { available: number; sold: number; owner: number; hold: number; total: number }> = {};
     const typesSet: Record<string, boolean> = {};
+    const counts: Record<string, Record<string, number>> = {};
 
-    apartments.forEach(apt => {
+    apts.forEach(function(apt) {
       if (apt.isPublicUnit) return;
-      const type = apt.apartmentType || '—';
+      var type = apt.apartmentType || '—';
       typesSet[type] = true;
-      const isSouth = apt.tower === 'דרומי';
-      const isNorth = apt.tower === 'צפוני';
-      const bucket = isSouth ? south : isNorth ? north : null;
-      if (!bucket) return;
-
-      if (!bucket[type]) bucket[type] = emptyCount();
-      bucket[type].total++;
-
-      const status = apt.saleStatus;
-      if (status === 'פנויה') bucket[type].available++;
-      else if (status === 'מכורה') bucket[type].sold++;
-      else if (status === 'בעלים') bucket[type].owner++;
-      else if (status === 'הולד') bucket[type].hold++;
+      if (!counts[type]) {
+        var c: Record<string, number> = { _total: 0 };
+        saleStatuses.forEach(function(s) { c[s] = 0; });
+        counts[type] = c;
+      }
+      counts[type]._total++;
+      if (apt.saleStatus && counts[type][apt.saleStatus] !== undefined) {
+        counts[type][apt.saleStatus]++;
+      }
     });
 
-    // Sort types: by room prefix then letter
-    const types = Object.keys(typesSet);
+    var types = Object.keys(typesSet);
     types.sort();
 
-    const totalSouth = emptyCount();
-    const totalNorth = emptyCount();
-    types.forEach(t => {
-      if (south[t]) {
-        totalSouth.available += south[t].available;
-        totalSouth.sold += south[t].sold;
-        totalSouth.owner += south[t].owner;
-        totalSouth.hold += south[t].hold;
-        totalSouth.total += south[t].total;
-      }
-      if (north[t]) {
-        totalNorth.available += north[t].available;
-        totalNorth.sold += north[t].sold;
-        totalNorth.owner += north[t].owner;
-        totalNorth.hold += north[t].hold;
-        totalNorth.total += north[t].total;
-      }
+    var totals: Record<string, number> = { _total: 0 };
+    saleStatuses.forEach(function(s) { totals[s] = 0; });
+    types.forEach(function(t) {
+      var c = counts[t];
+      if (!c) return;
+      totals._total += c._total;
+      saleStatuses.forEach(function(s) { totals[s] += (c[s] || 0); });
     });
 
-    return {
-      types,
-      south,
-      north,
-      totalSouth,
-      totalNorth,
-      totalProject: totalSouth.total + totalNorth.total
-    };
+    return { types: types, counts: counts, totals: totals };
   }
 
   private _renderSummaryTable(apartments: IApartment[]): React.ReactElement {
-    const s = this._buildSummary(apartments);
-    const emptyRow = { available: 0, sold: 0, owner: 0, hold: 0, total: 0 };
+    const { divideMode } = this.state;
+    const saleStatuses = this._hasSaleStatus() ? this._getSaleStatuses() : [];
+    const colCount = saleStatuses.length + 1; // +1 for total
+
+    if (divideMode !== 'Buildings') {
+      return this._renderSimpleSummaryTable(apartments);
+    }
+
+    const nonPublic = apartments.filter(function(a) { return !a.isPublicUnit; });
+    const towers = this._groupByTower(nonPublic);
+    const southData = this._buildDynamicSummary(towers.south, saleStatuses);
+    const northData = this._buildDynamicSummary(towers.north, saleStatuses);
+
+    // Merge types from both towers
+    const typesSet: Record<string, boolean> = {};
+    southData.types.forEach(function(t) { typesSet[t] = true; });
+    northData.types.forEach(function(t) { typesSet[t] = true; });
+    const types = Object.keys(typesSet);
+    types.sort();
+
+    const emptyRow: Record<string, number> = { _total: 0 };
+    saleStatuses.forEach(function(s) { emptyRow[s] = 0; });
 
     return (
       <div className={styles.summarySection}>
@@ -242,45 +272,33 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
           <table className={styles.summaryTable}>
             <thead>
               <tr>
-                <th colSpan={6} className={styles.thSouth}>מגדל דרומי</th>
+                <th colSpan={colCount + 1} className={styles.thSouth}>מגדל דרומי</th>
                 <th className={styles.thProject}>כל הפרויקט</th>
-                <th colSpan={6} className={styles.thNorth}>מגדל צפוני</th>
+                <th colSpan={colCount + 1} className={styles.thNorth}>מגדל צפוני</th>
               </tr>
               <tr>
                 <th className={styles.thType}>טיפוס</th>
-                <th className={styles.thAvailable}>פנויות</th>
-                <th className={styles.thSold}>מכורות</th>
-                <th className={styles.thOwner}>בעלים</th>
-                <th className={styles.thHold}>הולד</th>
+                {saleStatuses.map(function(s) { return <th key={s} className={styles.thTotal}>{s}</th>; })}
                 <th className={styles.thTotal}>{'סה"כ'}</th>
                 <th className={styles.thProject}>{'סה"כ'}</th>
                 <th className={styles.thTotal}>{'סה"כ'}</th>
-                <th className={styles.thHold}>הולד</th>
-                <th className={styles.thOwner}>בעלים</th>
-                <th className={styles.thSold}>מכורות</th>
-                <th className={styles.thAvailable}>פנויות</th>
+                {saleStatuses.slice().reverse().map(function(s) { return <th key={s} className={styles.thTotal}>{s}</th>; })}
                 <th className={styles.thType}>טיפוס</th>
               </tr>
             </thead>
             <tbody>
-              {s.types.map((type: string) => {
-                const sr = s.south[type] || emptyRow;
-                const nr = s.north[type] || emptyRow;
-                const projectTotal = sr.total + nr.total;
+              {types.map(function(type) {
+                var sr = southData.counts[type] || emptyRow;
+                var nr = northData.counts[type] || emptyRow;
+                var projectTotal = (sr._total || 0) + (nr._total || 0);
                 return (
                   <tr key={type}>
                     <td className={styles.tdType}>{type}</td>
-                    <td className={styles.tdAvailable}>{sr.available || ''}</td>
-                    <td className={styles.tdSold}>{sr.sold || ''}</td>
-                    <td className={styles.tdOwner}>{sr.owner || ''}</td>
-                    <td className={styles.tdHold}>{sr.hold || ''}</td>
-                    <td className={styles.tdTotal}>{sr.total}</td>
+                    {saleStatuses.map(function(s) { return <td key={s} className={styles.tdTotal}>{sr[s] || ''}</td>; })}
+                    <td className={styles.tdTotal}>{sr._total || 0}</td>
                     <td className={styles.tdProject}>{projectTotal}</td>
-                    <td className={styles.tdTotal}>{nr.total}</td>
-                    <td className={styles.tdHold}>{nr.hold || ''}</td>
-                    <td className={styles.tdOwner}>{nr.owner || ''}</td>
-                    <td className={styles.tdSold}>{nr.sold || ''}</td>
-                    <td className={styles.tdAvailable}>{nr.available || ''}</td>
+                    <td className={styles.tdTotal}>{nr._total || 0}</td>
+                    {saleStatuses.slice().reverse().map(function(s) { return <td key={s} className={styles.tdTotal}>{nr[s] || ''}</td>; })}
                     <td className={styles.tdType}>{type}</td>
                   </tr>
                 );
@@ -289,17 +307,11 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
             <tfoot>
               <tr className={styles.totalRow}>
                 <td className={styles.tdType}>{'סה"כ'}</td>
-                <td className={styles.tdAvailable}>{s.totalSouth.available}</td>
-                <td className={styles.tdSold}>{s.totalSouth.sold}</td>
-                <td className={styles.tdOwner}>{s.totalSouth.owner}</td>
-                <td className={styles.tdHold}>{s.totalSouth.hold}</td>
-                <td className={styles.tdTotal}>{s.totalSouth.total}</td>
-                <td className={styles.tdProject}>{s.totalProject}</td>
-                <td className={styles.tdTotal}>{s.totalNorth.total}</td>
-                <td className={styles.tdHold}>{s.totalNorth.hold}</td>
-                <td className={styles.tdOwner}>{s.totalNorth.owner}</td>
-                <td className={styles.tdSold}>{s.totalNorth.sold}</td>
-                <td className={styles.tdAvailable}>{s.totalNorth.available}</td>
+                {saleStatuses.map(function(s) { return <td key={s} className={styles.tdTotal}>{southData.totals[s] || 0}</td>; })}
+                <td className={styles.tdTotal}>{southData.totals._total || 0}</td>
+                <td className={styles.tdProject}>{(southData.totals._total || 0) + (northData.totals._total || 0)}</td>
+                <td className={styles.tdTotal}>{northData.totals._total || 0}</td>
+                {saleStatuses.slice().reverse().map(function(s) { return <td key={s} className={styles.tdTotal}>{northData.totals[s] || 0}</td>; })}
                 <td className={styles.tdType}>{'סה"כ'}</td>
               </tr>
             </tfoot>
@@ -309,13 +321,60 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
     );
   }
 
+  private _renderSimpleSummaryTable(apartments: IApartment[]): React.ReactElement {
+    const saleStatuses = this._hasSaleStatus() ? this._getSaleStatuses() : [];
+    const nonPublic = apartments.filter(function(a) { return !a.isPublicUnit; });
+    const data = this._buildDynamicSummary(nonPublic, saleStatuses);
+
+    const emptyRow: Record<string, number> = { _total: 0 };
+    saleStatuses.forEach(function(s) { emptyRow[s] = 0; });
+
+    return (
+      <div className={styles.summarySection}>
+        <h3 className={styles.summaryTitle}>סיכום מלאי דירות</h3>
+        <div className={styles.summaryTableWrapper}>
+          <table className={styles.summaryTable}>
+            <thead>
+              <tr>
+                <th className={styles.thType}>טיפוס</th>
+                {saleStatuses.map(function(s) { return <th key={s} className={styles.thTotal}>{s}</th>; })}
+                <th className={styles.thTotal}>{'סה"כ'}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.types.map(function(type) {
+                var r = data.counts[type] || emptyRow;
+                return (
+                  <tr key={type}>
+                    <td className={styles.tdType}>{type}</td>
+                    {saleStatuses.map(function(s) { return <td key={s} className={styles.tdTotal}>{r[s] || ''}</td>; })}
+                    <td className={styles.tdTotal}>{r._total || 0}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+            <tfoot>
+              <tr className={styles.totalRow}>
+                <td className={styles.tdType}>{'סה"כ'}</td>
+                {saleStatuses.map(function(s) { return <td key={s} className={styles.tdTotal}>{data.totals[s] || 0}</td>; })}
+                <td className={styles.tdTotal}>{data.totals._total || 0}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+    );
+  }
+
   private _renderHandoverStatus(apartments: IApartment[]): React.ReactElement {
-    const towers = this._groupByTower(apartments.filter(a => !a.isPublicUnit));
+    const { divideMode } = this.state;
+    const nonPublic = apartments.filter(function(a) { return !a.isPublicUnit; });
+    const handoverStatuses = this._getHandoverStatuses();
 
     const countByStatus = (apts: IApartment[]): Record<string, number> => {
       const counts: Record<string, number> = {};
-      HANDOVER_STATUSES.forEach(s => { counts[s] = 0; });
-      apts.forEach(apt => {
+      handoverStatuses.forEach(function(s) { counts[s] = 0; });
+      apts.forEach(function(apt) {
         if (apt.handoverStatus && counts[apt.handoverStatus] !== undefined) {
           counts[apt.handoverStatus]++;
         }
@@ -323,6 +382,49 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
       return counts;
     };
 
+    if (divideMode !== 'Buildings') {
+      const allCounts = countByStatus(nonPublic);
+      const total = handoverStatuses.reduce(function(sum, s) { return sum + allCounts[s]; }, 0);
+
+      return (
+        <div className={styles.summarySection}>
+          <h3 className={styles.summaryTitle}>סטטוס מסירות</h3>
+          <div className={styles.summaryTableWrapper}>
+            <table className={styles.summaryTable}>
+              <thead>
+                <tr>
+                  <th className={styles.thProject}>סטטוס</th>
+                  <th className={styles.thTotal}>כמות</th>
+                </tr>
+              </thead>
+              <tbody>
+                {handoverStatuses.map(function(status) {
+                  return (
+                    <tr key={status}>
+                      <td className={styles.tdType}>
+                        <span className={styles.statusWithIcon}>
+                          <span className={styles.statusIcon}>{HANDOVER_ICONS[status] || '•'}</span>
+                          {status}
+                        </span>
+                      </td>
+                      <td className={styles.tdTotal}>{allCounts[status]}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr className={styles.totalRow}>
+                  <td className={styles.tdType}>{'סה"כ'}</td>
+                  <td className={styles.tdTotal}>{total}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      );
+    }
+
+    const towers = this._groupByTower(nonPublic);
     const southCounts = countByStatus(towers.south);
     const northCounts = countByStatus(towers.north);
 
@@ -339,38 +441,40 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
               </tr>
             </thead>
             <tbody>
-              {HANDOVER_STATUSES.map((status: string) => (
-                <tr key={status}>
-                  <td className={styles.tdTotal}>{southCounts[status]}</td>
-                  <td className={styles.tdType}>
-                    <span className={styles.statusWithIcon}>
-                      <span className={styles.statusIcon}>{HANDOVER_ICONS[status]}</span>
-                      {status}
-                    </span>
-                  </td>
-                  <td className={styles.tdProject}>{southCounts[status] + northCounts[status]}</td>
-                  <td className={styles.tdType}>
-                    <span className={styles.statusWithIcon}>
-                      <span className={styles.statusIcon}>{HANDOVER_ICONS[status]}</span>
-                      {status}
-                    </span>
-                  </td>
-                  <td className={styles.tdTotal}>{northCounts[status]}</td>
-                </tr>
-              ))}
+              {handoverStatuses.map(function(status) {
+                return (
+                  <tr key={status}>
+                    <td className={styles.tdTotal}>{southCounts[status]}</td>
+                    <td className={styles.tdType}>
+                      <span className={styles.statusWithIcon}>
+                        <span className={styles.statusIcon}>{HANDOVER_ICONS[status] || '•'}</span>
+                        {status}
+                      </span>
+                    </td>
+                    <td className={styles.tdProject}>{southCounts[status] + northCounts[status]}</td>
+                    <td className={styles.tdType}>
+                      <span className={styles.statusWithIcon}>
+                        <span className={styles.statusIcon}>{HANDOVER_ICONS[status] || '•'}</span>
+                        {status}
+                      </span>
+                    </td>
+                    <td className={styles.tdTotal}>{northCounts[status]}</td>
+                  </tr>
+                );
+              })}
             </tbody>
             <tfoot>
               <tr className={styles.totalRow}>
                 <td className={styles.tdTotal}>
-                  {HANDOVER_STATUSES.reduce((sum, s) => sum + southCounts[s], 0)}
+                  {handoverStatuses.reduce(function(sum, s) { return sum + southCounts[s]; }, 0)}
                 </td>
                 <td className={styles.tdType}>{'סה"כ'}</td>
                 <td className={styles.tdProject}>
-                  {HANDOVER_STATUSES.reduce((sum, s) => sum + southCounts[s] + northCounts[s], 0)}
+                  {handoverStatuses.reduce(function(sum, s) { return sum + southCounts[s] + northCounts[s]; }, 0)}
                 </td>
                 <td className={styles.tdType}>{'סה"כ'}</td>
                 <td className={styles.tdTotal}>
-                  {HANDOVER_STATUSES.reduce((sum, s) => sum + northCounts[s], 0)}
+                  {handoverStatuses.reduce(function(sum, s) { return sum + northCounts[s]; }, 0)}
                 </td>
               </tr>
             </tfoot>
@@ -380,73 +484,80 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
     );
   }
 
-  private _renderTypeBreakdown(apartments: IApartment[]): React.ReactElement {
-    const towers = this._groupByTower(apartments.filter(a => !a.isPublicUnit));
+  private _buildTypeBreakdownRows(apts: IApartment[], saleStatuses: string[]): {
+    rows: Array<{ label: string; counts: Record<string, number>; isSubtotal?: boolean }>;
+  } {
+    const standards = ['סטנדרט', 'פרימיום', 'פנטהאוס'];
+    const rows: Array<{ label: string; counts: Record<string, number>; isSubtotal?: boolean }> = [];
 
-    interface ITypeRow {
-      label: string;
-      southSold: number; southOwner: number; southTotal: number; southAvailable: number; southHold: number;
-      northSold: number; northOwner: number; northTotal: number; northAvailable: number; northHold: number;
-      grandTotal: number;
-      isSubtotal?: boolean;
-    }
+    standards.forEach(function(std) {
+      var subtotalCounts: Record<string, number> = { _total: 0 };
+      saleStatuses.forEach(function(s) { subtotalCounts[s] = 0; });
 
-    const buildRows = (): ITypeRow[] => {
-      const rows: ITypeRow[] = [];
-      const standards = ['סטנדרט', 'פרימיום', 'פנטהאוס'];
-      const standardLabels: Record<string, string> = {
-        'סטנדרט': 'סטנדרט',
-        'פרימיום': 'פרימיום',
-        'פנטהאוס': 'פנטהאוס'
-      };
+      ROOM_ORDER.forEach(function(rooms) {
+        var filtered = apts.filter(function(a) { return a.rooms === rooms && a.standard === std; });
+        if (filtered.length === 0) return;
 
-      standards.forEach(std => {
-        const subtotal: ITypeRow = {
-          label: `סה"כ ${standardLabels[std]}`,
-          southSold: 0, southOwner: 0, southTotal: 0, southAvailable: 0, southHold: 0,
-          northSold: 0, northOwner: 0, northTotal: 0, northAvailable: 0, northHold: 0,
-          grandTotal: 0, isSubtotal: true
-        };
-
-        ROOM_ORDER.forEach(rooms => {
-          const southApts = towers.south.filter(a => a.rooms === rooms && a.standard === std);
-          const northApts = towers.north.filter(a => a.rooms === rooms && a.standard === std);
-          if (southApts.length === 0 && northApts.length === 0) return;
-
-          const count = (apts: IApartment[], status: string): number =>
-            apts.filter(a => a.saleStatus === status).length;
-
-          const row: ITypeRow = {
-            label: `${rooms} חד' ${standardLabels[std]}`,
-            southSold: count(southApts, 'מכורה'), southOwner: count(southApts, 'בעלים'),
-            southTotal: southApts.length, southAvailable: count(southApts, 'פנויה'),
-            southHold: count(southApts, 'הולד'),
-            northSold: count(northApts, 'מכורה'), northOwner: count(northApts, 'בעלים'),
-            northTotal: northApts.length, northAvailable: count(northApts, 'פנויה'),
-            northHold: count(northApts, 'הולד'),
-            grandTotal: southApts.length + northApts.length
-          };
-          rows.push(row);
-
-          subtotal.southSold += row.southSold; subtotal.southOwner += row.southOwner;
-          subtotal.southTotal += row.southTotal; subtotal.southAvailable += row.southAvailable;
-          subtotal.southHold += row.southHold;
-          subtotal.northSold += row.northSold; subtotal.northOwner += row.northOwner;
-          subtotal.northTotal += row.northTotal; subtotal.northAvailable += row.northAvailable;
-          subtotal.northHold += row.northHold;
-          subtotal.grandTotal += row.grandTotal;
+        var rowCounts: Record<string, number> = { _total: filtered.length };
+        saleStatuses.forEach(function(s) {
+          rowCounts[s] = filtered.filter(function(a) { return a.saleStatus === s; }).length;
         });
 
-        if (subtotal.grandTotal > 0) {
-          rows.push(subtotal);
-        }
+        rows.push({ label: rooms + ' חד\' ' + std, counts: rowCounts });
+
+        subtotalCounts._total += rowCounts._total;
+        saleStatuses.forEach(function(s) { subtotalCounts[s] += rowCounts[s]; });
       });
 
-      return rows;
-    };
+      if (subtotalCounts._total > 0) {
+        rows.push({ label: 'סה"כ ' + std, counts: subtotalCounts, isSubtotal: true });
+      }
+    });
 
-    const rows = buildRows();
-    const grandTotal = rows.filter(r => r.isSubtotal).reduce((sum, r) => sum + r.grandTotal, 0);
+    return { rows: rows };
+  }
+
+  private _renderTypeBreakdown(apartments: IApartment[]): React.ReactElement {
+    const { divideMode } = this.state;
+    const nonPublic = apartments.filter(function(a) { return !a.isPublicUnit; });
+    const saleStatuses = this._hasSaleStatus() ? this._getSaleStatuses() : [];
+    const colCount = saleStatuses.length + 1; // +1 for total
+
+    if (divideMode !== 'Buildings') {
+      return this._renderSimpleTypeBreakdown(nonPublic);
+    }
+
+    const towers = this._groupByTower(nonPublic);
+    const southRows = this._buildTypeBreakdownRows(towers.south, saleStatuses).rows;
+    const northRows = this._buildTypeBreakdownRows(towers.north, saleStatuses).rows;
+
+    // Merge rows by label
+    const allLabels: string[] = [];
+    const labelSet: Record<string, boolean> = {};
+    var allSrc = southRows.concat(northRows);
+    allSrc.forEach(function(r) {
+      if (!labelSet[r.label]) { labelSet[r.label] = true; allLabels.push(r.label); }
+    });
+    var southMap: Record<string, Record<string, number>> = {};
+    southRows.forEach(function(r) { southMap[r.label] = r.counts; });
+    var northMap: Record<string, Record<string, number>> = {};
+    northRows.forEach(function(r) { northMap[r.label] = r.counts; });
+
+    var emptyRow: Record<string, number> = { _total: 0 };
+    saleStatuses.forEach(function(s) { emptyRow[s] = 0; });
+
+    // Grand totals from subtotal rows
+    var grandSouth: Record<string, number> = { _total: 0 };
+    var grandNorth: Record<string, number> = { _total: 0 };
+    saleStatuses.forEach(function(s) { grandSouth[s] = 0; grandNorth[s] = 0; });
+    southRows.filter(function(r) { return !!r.isSubtotal; }).forEach(function(r) {
+      grandSouth._total += r.counts._total;
+      saleStatuses.forEach(function(s) { grandSouth[s] += (r.counts[s] || 0); });
+    });
+    northRows.filter(function(r) { return !!r.isSubtotal; }).forEach(function(r) {
+      grandNorth._total += r.counts._total;
+      saleStatuses.forEach(function(s) { grandNorth[s] += (r.counts[s] || 0); });
+    });
 
     return (
       <div className={styles.summarySection}>
@@ -456,55 +567,92 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
             <thead>
               <tr>
                 <th rowSpan={2} className={styles.thType}>טיפוס</th>
-                <th colSpan={5} className={styles.thSouth}>מגדל דרומי</th>
+                <th colSpan={colCount} className={styles.thSouth}>מגדל דרומי</th>
                 <th rowSpan={2} className={styles.thProject}>{'סה"כ'}</th>
-                <th colSpan={5} className={styles.thNorth}>מגדל צפוני</th>
+                <th colSpan={colCount} className={styles.thNorth}>מגדל צפוני</th>
               </tr>
               <tr>
-                <th className={styles.thSold}>מכורות</th>
-                <th className={styles.thOwner}>בעלים</th>
+                {saleStatuses.map(function(s) { return <th key={s} className={styles.thTotal}>{s}</th>; })}
                 <th className={styles.thTotal}>{'סה"כ'}</th>
-                <th className={styles.thAvailable}>פנויות</th>
-                <th className={styles.thHold}>הולד</th>
-                <th className={styles.thSold}>מכורות</th>
-                <th className={styles.thOwner}>בעלים</th>
+                {saleStatuses.map(function(s) { return <th key={s} className={styles.thTotal}>{s}</th>; })}
                 <th className={styles.thTotal}>{'סה"כ'}</th>
-                <th className={styles.thAvailable}>פנויות</th>
-                <th className={styles.thHold}>הולד</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((row: ITypeRow, idx: number) => (
-                <tr key={idx} className={row.isSubtotal ? styles.totalRow : ''}>
-                  <td className={styles.tdType}>{row.label}</td>
-                  <td className={styles.tdSold}>{row.southSold || ''}</td>
-                  <td className={styles.tdOwner}>{row.southOwner || ''}</td>
-                  <td className={styles.tdTotal}>{row.southTotal}</td>
-                  <td className={styles.tdAvailable}>{row.southAvailable || ''}</td>
-                  <td className={styles.tdHold}>{row.southHold || ''}</td>
-                  <td className={styles.tdProject}>{row.grandTotal}</td>
-                  <td className={styles.tdSold}>{row.northSold || ''}</td>
-                  <td className={styles.tdOwner}>{row.northOwner || ''}</td>
-                  <td className={styles.tdTotal}>{row.northTotal}</td>
-                  <td className={styles.tdAvailable}>{row.northAvailable || ''}</td>
-                  <td className={styles.tdHold}>{row.northHold || ''}</td>
-                </tr>
-              ))}
+              {allLabels.map(function(label, idx) {
+                var sr = southMap[label] || emptyRow;
+                var nr = northMap[label] || emptyRow;
+                var isSubtotal = (southRows.concat(northRows)).some(function(r) { return r.label === label && r.isSubtotal; });
+                return (
+                  <tr key={idx} className={isSubtotal ? styles.totalRow : ''}>
+                    <td className={styles.tdType}>{label}</td>
+                    {saleStatuses.map(function(s) { return <td key={s} className={styles.tdTotal}>{sr[s] || ''}</td>; })}
+                    <td className={styles.tdTotal}>{sr._total || 0}</td>
+                    <td className={styles.tdProject}>{(sr._total || 0) + (nr._total || 0)}</td>
+                    {saleStatuses.map(function(s) { return <td key={s} className={styles.tdTotal}>{nr[s] || ''}</td>; })}
+                    <td className={styles.tdTotal}>{nr._total || 0}</td>
+                  </tr>
+                );
+              })}
             </tbody>
             <tfoot>
               <tr className={styles.totalRow}>
                 <td className={styles.tdType}>{'סה"כ כללי'}</td>
-                <td className={styles.tdSold}>{rows.filter(r => r.isSubtotal).reduce((s, r) => s + r.southSold, 0)}</td>
-                <td className={styles.tdOwner}>{rows.filter(r => r.isSubtotal).reduce((s, r) => s + r.southOwner, 0)}</td>
-                <td className={styles.tdTotal}>{rows.filter(r => r.isSubtotal).reduce((s, r) => s + r.southTotal, 0)}</td>
-                <td className={styles.tdAvailable}>{rows.filter(r => r.isSubtotal).reduce((s, r) => s + r.southAvailable, 0)}</td>
-                <td className={styles.tdHold}>{rows.filter(r => r.isSubtotal).reduce((s, r) => s + r.southHold, 0)}</td>
-                <td className={styles.tdProject}>{grandTotal}</td>
-                <td className={styles.tdSold}>{rows.filter(r => r.isSubtotal).reduce((s, r) => s + r.northSold, 0)}</td>
-                <td className={styles.tdOwner}>{rows.filter(r => r.isSubtotal).reduce((s, r) => s + r.northOwner, 0)}</td>
-                <td className={styles.tdTotal}>{rows.filter(r => r.isSubtotal).reduce((s, r) => s + r.northTotal, 0)}</td>
-                <td className={styles.tdAvailable}>{rows.filter(r => r.isSubtotal).reduce((s, r) => s + r.northAvailable, 0)}</td>
-                <td className={styles.tdHold}>{rows.filter(r => r.isSubtotal).reduce((s, r) => s + r.northHold, 0)}</td>
+                {saleStatuses.map(function(s) { return <td key={s} className={styles.tdTotal}>{grandSouth[s] || 0}</td>; })}
+                <td className={styles.tdTotal}>{grandSouth._total || 0}</td>
+                <td className={styles.tdProject}>{(grandSouth._total || 0) + (grandNorth._total || 0)}</td>
+                {saleStatuses.map(function(s) { return <td key={s} className={styles.tdTotal}>{grandNorth[s] || 0}</td>; })}
+                <td className={styles.tdTotal}>{grandNorth._total || 0}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+    );
+  }
+
+  private _renderSimpleTypeBreakdown(nonPublic: IApartment[]): React.ReactElement {
+    const saleStatuses = this._hasSaleStatus() ? this._getSaleStatuses() : [];
+    const { rows } = this._buildTypeBreakdownRows(nonPublic, saleStatuses);
+
+    var emptyRow: Record<string, number> = { _total: 0 };
+    saleStatuses.forEach(function(s) { emptyRow[s] = 0; });
+
+    var grandTotals: Record<string, number> = { _total: 0 };
+    saleStatuses.forEach(function(s) { grandTotals[s] = 0; });
+    rows.filter(function(r) { return !!r.isSubtotal; }).forEach(function(r) {
+      grandTotals._total += r.counts._total;
+      saleStatuses.forEach(function(s) { grandTotals[s] += (r.counts[s] || 0); });
+    });
+
+    return (
+      <div className={styles.summarySection}>
+        <h3 className={styles.summaryTitle}>פירוט מלאי לפי סוג</h3>
+        <div className={styles.summaryTableWrapper}>
+          <table className={styles.summaryTable}>
+            <thead>
+              <tr>
+                <th className={styles.thType}>טיפוס</th>
+                {saleStatuses.map(function(s) { return <th key={s} className={styles.thTotal}>{s}</th>; })}
+                <th className={styles.thTotal}>{'סה"כ'}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(function(row, idx) {
+                return (
+                  <tr key={idx} className={row.isSubtotal ? styles.totalRow : ''}>
+                    <td className={styles.tdType}>{row.label}</td>
+                    {saleStatuses.map(function(s) { return <td key={s} className={styles.tdTotal}>{row.counts[s] || ''}</td>; })}
+                    <td className={styles.tdTotal}>{row.counts._total || 0}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+            <tfoot>
+              <tr className={styles.totalRow}>
+                <td className={styles.tdType}>{'סה"כ כללי'}</td>
+                {saleStatuses.map(function(s) { return <td key={s} className={styles.tdTotal}>{grandTotals[s] || 0}</td>; })}
+                <td className={styles.tdTotal}>{grandTotals._total || 0}</td>
               </tr>
             </tfoot>
           </table>
@@ -572,13 +720,109 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
                     }
                     const color = this._getApartmentColor(apt);
                     const outline = this._getFinishOutline(apt);
-                    const hasHandover = !!apt.handoverStatus;
-                    const handoverIcon = HANDOVER_ICONS[apt.handoverStatus];
+                    const hasHandover = this._hasHandoverStatus() && !!apt.handoverStatus;
+                    const handoverIcon = hasHandover ? (HANDOVER_ICONS[apt.handoverStatus] || '•') : undefined;
                     return (
                       <div
                         key={apt.id}
                         className={`${styles.apartment}${hasHandover ? ` ${styles.hasHandover}` : ''}`}
                         style={{ backgroundColor: color, outline, flex: apt.spaceUnits }}
+                        onClick={() => this._onApartmentClick(apt)}
+                        title={this._buildTooltip(apt)}
+                      >
+                        {handoverIcon && (
+                          <span className={styles.handoverIcon}>{handoverIcon}</span>
+                        )}
+                        <span className={styles.apartmentNumber}>{apt.apartmentNumber}</span>
+                        {apt.apartmentType && (
+                          <span className={styles.apartmentType}>{apt.apartmentType}</span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  private _sortByDirection(apartments: IApartment[]): IApartment[] {
+    return [...apartments].sort((a, b) => {
+      const idxA = DIRECTION_ORDER.indexOf(a.direction);
+      const idxB = DIRECTION_ORDER.indexOf(b.direction);
+      // Known directions first (by order), unknown at the end
+      const orderA = idxA >= 0 ? idxA : DIRECTION_ORDER.length;
+      const orderB = idxB >= 0 ? idxB : DIRECTION_ORDER.length;
+      if (orderA !== orderB) return orderA - orderB;
+      return a.apartmentNumber - b.apartmentNumber;
+    });
+  }
+
+  private _renderDirectionsBuilding(apartments: IApartment[], globalMin: number, globalMax: number): React.ReactElement {
+    const nonPublic = apartments.filter(a => !a.isPublicUnit);
+    const floorsMap = this._groupByFloor(nonPublic);
+    const floorCount = floorsMap.size;
+
+    // Detect which directions exist in data
+    const activeDirections = DIRECTION_ORDER.filter(d =>
+      nonPublic.some(a => a.direction === d)
+    );
+    // Also add unknown directions
+    const unknownDirs = new Set<string>();
+    nonPublic.forEach(a => {
+      if (a.direction && DIRECTION_ORDER.indexOf(a.direction) === -1) {
+        unknownDirs.add(a.direction);
+      }
+    });
+    const allDirections = [...activeDirections, ...Array.from(unknownDirs)];
+
+    const allFloors: number[] = [];
+    for (let f = globalMax; f >= globalMin; f--) {
+      allFloors.push(f);
+    }
+
+    return (
+      <div className={styles.towerWrapper}>
+        <div className={styles.towerHeader}>
+          <Icon iconName="CityNext2" className={styles.towerIcon} />
+          <span className={styles.towerName}>תצוגת כיוונים</span>
+          <div className={styles.towerStats}>
+            <span className={styles.towerStat}>{nonPublic.length} דירות</span>
+            <span className={styles.towerStat}>{floorCount} קומות</span>
+          </div>
+        </div>
+        {allDirections.length > 0 && (
+          <div className={styles.directionHeaders}>
+            <span className={styles.floorLabel} />
+            {allDirections.map((dir: string) => (
+              <span key={dir} className={styles.directionLabel}>{dir}</span>
+            ))}
+          </div>
+        )}
+        <div className={styles.buildingContainer}>
+          <div className={styles.roof} />
+          {allFloors.map((floorNum: number) => {
+            const floorApartments = floorsMap.get(floorNum);
+            const isEmpty = !floorApartments || floorApartments.length === 0;
+            const sorted = isEmpty ? [] : this._sortByDirection(floorApartments!);
+
+            return (
+              <div key={floorNum} className={`${styles.floor}${isEmpty ? ` ${styles.emptyFloor}` : ''}`}>
+                <span className={styles.floorLabel}>{floorNum}</span>
+                <div className={styles.floorApartments}>
+                  {sorted.map((apt: IApartment) => {
+                    const color = this._getApartmentColor(apt);
+                    const outline = this._getFinishOutline(apt);
+                    const hasHandover = this._hasHandoverStatus() && !!apt.handoverStatus;
+                    const handoverIcon = hasHandover ? (HANDOVER_ICONS[apt.handoverStatus] || '•') : undefined;
+                    return (
+                      <div
+                        key={apt.id}
+                        className={`${styles.apartment}${hasHandover ? ` ${styles.hasHandover}` : ''}`}
+                        style={{ backgroundColor: color, outline }}
                         onClick={() => this._onApartmentClick(apt)}
                         title={this._buildTooltip(apt)}
                       >
@@ -646,11 +890,12 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
   }
 
   public render(): React.ReactElement<IHandoverManagmentProps> {
-    const { apartments, lists, selectedList, loading, error, activeTab, selectedApartment } = this.state;
+    const { apartments, lists, selectedList, divideMode, loading, error, activeTab, selectedApartment } = this.state;
     const towers = this._groupByTower(apartments);
     const hasTowerData = towers.south.length > 0 || towers.north.length > 0;
     const hasMiddle = towers.middle.length > 0;
     const floorRange = this._getGlobalFloorRange(apartments);
+    const towerTabLabel = divideMode === 'Directions' ? 'כיוונים' : divideMode === 'Buildings' ? 'מגדלים' : 'בניין';
 
     return (
       <div className={styles.handoverManagment}>
@@ -675,7 +920,7 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
             {selectedList && !loading && (
               <div className={styles.headerStats}>
                 <div className={styles.statItem}>
-                  <span className={styles.statValue}>{apartments.length}</span>
+                  <span className={styles.statValue}>{apartments.filter(function(a) { return !a.isPublicUnit; }).length}</span>
                   <span className={styles.statLabel}>דירות</span>
                 </div>
               </div>
@@ -699,7 +944,7 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
                 onClick={() => this.setState({ activeTab: 'towers' })}
               >
                 <Icon iconName="CityNext2" className={styles.tabIcon} />
-                מגדלים
+                {towerTabLabel}
               </button>
               <button
                 className={`${styles.tab}${activeTab === 'summary' ? ` ${styles.tabActive}` : ''}`}
@@ -708,13 +953,15 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
                 <Icon iconName="Table" className={styles.tabIcon} />
                 סיכום מלאי דירות
               </button>
-              <button
-                className={`${styles.tab}${activeTab === 'handoverStatus' ? ` ${styles.tabActive}` : ''}`}
-                onClick={() => this.setState({ activeTab: 'handoverStatus' })}
-              >
-                <Icon iconName="TaskManager" className={styles.tabIcon} />
-                סטטוס מסירות
-              </button>
+              {this._hasHandoverStatus() && (
+                <button
+                  className={`${styles.tab}${activeTab === 'handoverStatus' ? ` ${styles.tabActive}` : ''}`}
+                  onClick={() => this.setState({ activeTab: 'handoverStatus' })}
+                >
+                  <Icon iconName="TaskManager" className={styles.tabIcon} />
+                  סטטוס מסירות
+                </button>
+              )}
               <button
                 className={`${styles.tab}${activeTab === 'typeBreakdown' ? ` ${styles.tabActive}` : ''}`}
                 onClick={() => this.setState({ activeTab: 'typeBreakdown' })}
@@ -726,49 +973,66 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
 
             {activeTab === 'towers' && (
               <>
-                <div className={styles.legend}>
-                  <span className={styles.legendTitle}>סטטוס מכירה:</span>
-                  {SALE_STATUSES.map((status: string) => (
-                    <div key={status} className={styles.legendItem}>
-                      <div className={styles.legendColor} style={{ backgroundColor: this.props.saleColors[status] || '#BDBDBD' }} />
-                      <span>{status}</span>
-                    </div>
-                  ))}
-                </div>
-                <div className={styles.legend}>
-                  <span className={styles.legendTitle}>סטטוס גמר:</span>
-                  {FINISH_STATUSES_LEGEND.map((status: string) => (
-                    <div key={status} className={styles.legendItem}>
-                      <div className={styles.legendColor} style={{ border: `3px solid ${this.props.finishColors[status] || '#999'}`, backgroundColor: 'transparent' }} />
-                      <span>{status}</span>
-                    </div>
-                  ))}
-                </div>
-                <div className={styles.legend}>
-                  <span className={styles.legendTitle}>סטטוס מסירה:</span>
-                  {HANDOVER_STATUSES.map((status: string) => (
-                    <div key={status} className={styles.legendItem}>
-                      <span className={styles.legendIcon}>{HANDOVER_ICONS[status]}</span>
-                      <span>{status}</span>
-                    </div>
-                  ))}
-                </div>
-
-                {hasTowerData ? (
-                  <div className={styles.towersContainer}>
-                    {towers.south.length > 0 && this._renderTower(towers.south, 'מגדל דרומי', floorRange.min, floorRange.max)}
-                    {hasMiddle && this._renderMiddle(towers.middle, floorRange.min, floorRange.max)}
-                    {towers.north.length > 0 && this._renderTower(towers.north, 'מגדל צפוני', floorRange.min, floorRange.max)}
+                {this._hasSaleStatus() && (
+                  <div className={styles.legend}>
+                    <span className={styles.legendTitle}>סטטוס מכירה:</span>
+                    {this._getSaleStatuses().map((status: string) => (
+                      <div key={status} className={styles.legendItem}>
+                        <div className={styles.legendColor} style={{ backgroundColor: this.props.saleColors[status] || '#BDBDBD' }} />
+                        <span>{status}</span>
+                      </div>
+                    ))}
                   </div>
-                ) : (
-                  <div className={styles.towersContainer}>
-                    {this._renderTower(apartments, 'כל הדירות', floorRange.min, floorRange.max)}
+                )}
+                {this._hasFinishStatus() && (
+                  <div className={styles.legend}>
+                    <span className={styles.legendTitle}>סטטוס גמר:</span>
+                    {this._getFinishStatuses().map((status: string) => (
+                      <div key={status} className={styles.legendItem}>
+                        <div className={styles.legendColor} style={{ border: `3px solid ${this.props.finishColors[status] || '#999'}`, backgroundColor: 'transparent' }} />
+                        <span>{status}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {this._hasHandoverStatus() && (
+                  <div className={styles.legend}>
+                    <span className={styles.legendTitle}>סטטוס מסירה:</span>
+                    {this._getHandoverStatuses().map((status: string) => (
+                      <div key={status} className={styles.legendItem}>
+                        <span className={styles.legendIcon}>{HANDOVER_ICONS[status] || '•'}</span>
+                        <span>{status}</span>
+                      </div>
+                    ))}
                   </div>
                 )}
 
-                {towers.unknown.length > 0 && hasTowerData && (
-                  <div className={styles.unknownTower}>
-                    <span>{towers.unknown.length} דירות ללא שיוך מגדל</span>
+                {divideMode === 'Buildings' ? (
+                  <>
+                    {hasTowerData ? (
+                      <div className={styles.towersContainer}>
+                        {towers.south.length > 0 && this._renderTower(towers.south, 'מגדל דרומי', floorRange.min, floorRange.max)}
+                        {hasMiddle && this._renderMiddle(towers.middle, floorRange.min, floorRange.max)}
+                        {towers.north.length > 0 && this._renderTower(towers.north, 'מגדל צפוני', floorRange.min, floorRange.max)}
+                      </div>
+                    ) : (
+                      <div className={styles.towersContainer}>
+                        {this._renderTower(apartments, 'כל הדירות', floorRange.min, floorRange.max)}
+                      </div>
+                    )}
+                    {towers.unknown.length > 0 && hasTowerData && (
+                      <div className={styles.unknownTower}>
+                        <span>{towers.unknown.length} דירות ללא שיוך מגדל</span>
+                      </div>
+                    )}
+                  </>
+                ) : divideMode === 'Directions' ? (
+                  <div className={styles.towersContainer}>
+                    {this._renderDirectionsBuilding(apartments, floorRange.min, floorRange.max)}
+                  </div>
+                ) : (
+                  <div className={styles.towersContainer}>
+                    {this._renderTower(apartments.filter(a => !a.isPublicUnit), 'בניין', floorRange.min, floorRange.max)}
                   </div>
                 )}
               </>
@@ -791,6 +1055,7 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
             apartment={selectedApartment}
             service={this._service}
             listName={selectedList}
+            statusConfig={this.state.statusConfig}
             onDismiss={this._onModalDismiss}
           />
         )}

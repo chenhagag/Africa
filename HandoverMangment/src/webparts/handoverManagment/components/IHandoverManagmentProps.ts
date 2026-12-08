@@ -1,11 +1,14 @@
 import { SPHttpClient } from '@microsoft/sp-http';
 
+export type DivideMode = 'Buildings' | 'Directions' | 'none';
+
 export interface IApartment {
   id: number;
   title: string;
   apartmentNumber: number;
   floor: number;
   tower: string;
+  direction: string;
   saleStatus: string;
   handoverStatus: string;
   finishStatus: string;

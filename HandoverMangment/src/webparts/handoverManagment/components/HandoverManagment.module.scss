@@ -198,6 +198,28 @@
   border-radius: 10px;
 }
 
+.directionHeaders {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  width: 100%;
+  background: #546e7a;
+  padding: 6px 0;
+  box-sizing: border-box;
+
+  .floorLabel {
+    min-width: 30px;
+  }
+}
+
+.directionLabel {
+  flex: 1;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: white;
+}
+
 .buildingContainer {
   display: flex;
   flex-direction: column;
@@ -600,82 +622,105 @@
   left: 0;
   right: 0;
   bottom: 0;
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 10000;
   direction: rtl;
+  animation: fadeIn 0.2s ease;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(24px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .modalContainer {
-  background: white;
-  border-radius: 12px;
-  width: 720px;
-  max-width: 90vw;
-  max-height: 85vh;
+  background: #f7f8fa;
+  border-radius: 16px;
+  width: 760px;
+  max-width: 92vw;
+  height: 82vh;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(0, 0, 0, 0.05);
   overflow: hidden;
+  animation: slideUp 0.25s ease;
 }
 
 .modalHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: linear-gradient(135deg, #1a365d 0%, #2a5298 100%);
-  padding: 16px 24px;
+  background: linear-gradient(135deg, #1a365d 0%, #2a5298 60%, #3b6fc9 100%);
+  padding: 20px 28px;
   color: white;
 }
 
 .modalHeaderInfo {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 14px;
 }
 
 .modalHeaderIcon {
-  font-size: 24px;
+  font-size: 28px;
   color: rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.12);
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
 }
 
 .modalTitle {
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 700;
   margin: 0;
   color: white;
+  letter-spacing: -0.3px;
 }
 
 .modalSubtitle {
   font-size: 13px;
-  color: rgba(255, 255, 255, 0.75);
-  margin-right: 8px;
+  color: rgba(255, 255, 255, 0.7);
+  margin-right: 4px;
+  font-weight: 400;
 }
 
 .modalHeaderActions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 
 .modalEditBtn {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 16px;
-  border: 1px solid rgba(255, 255, 255, 0.4);
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.15);
+  padding: 8px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.12);
   color: white;
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   font-family: inherit;
-  transition: background 0.2s;
+  transition: all 0.2s;
 
   &:hover {
-    background: rgba(255, 255, 255, 0.25);
+    background: rgba(255, 255, 255, 0.22);
+    border-color: rgba(255, 255, 255, 0.5);
   }
 }
 
@@ -683,57 +728,60 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   border: none;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.15);
-  color: white;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.85);
   font-size: 14px;
   cursor: pointer;
-  transition: background 0.2s;
+  transition: all 0.2s;
 
   &:hover {
-    background: rgba(255, 255, 255, 0.3);
+    background: rgba(255, 255, 255, 0.25);
+    color: white;
   }
 }
 
 .modalTabs {
   display: flex;
   gap: 0;
-  border-bottom: 2px solid #e0e0e0;
-  background: #fafafa;
+  border-bottom: 1px solid #e2e5ea;
+  background: white;
+  padding: 0 8px;
 }
 
 .modalTab {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 12px 20px;
+  gap: 7px;
+  padding: 14px 20px;
   border: none;
   background: transparent;
   font-size: 13px;
   font-weight: 500;
-  color: #666;
+  color: #8a919c;
   cursor: pointer;
-  border-bottom: 3px solid transparent;
-  margin-bottom: -2px;
-  transition: color 0.2s, border-color 0.2s;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  transition: color 0.2s, border-color 0.2s, background 0.15s;
   font-family: inherit;
   flex: 1;
   justify-content: center;
+  white-space: nowrap;
 
   &:hover {
     color: #1a365d;
-    background: #f0f0f0;
+    background: #f4f6f9;
   }
 }
 
 .modalTabActive {
   color: #1a365d;
   font-weight: 600;
-  border-bottom-color: #1a365d;
-  background: white;
+  border-bottom-color: #2a5298;
+  background: transparent;
 }
 
 .modalTabIcon {
@@ -743,58 +791,70 @@
 .modalBody {
   flex: 1;
   overflow-y: auto;
-  padding: 20px 24px;
+  padding: 24px 28px;
+  background: #f7f8fa;
 }
 
 .modalLoading {
   text-align: center;
-  padding: 40px;
+  padding: 48px;
 }
 
 .modalError {
   text-align: center;
-  padding: 16px;
-  color: #d32f2f;
-  background: #ffebee;
-  border-radius: 6px;
+  padding: 14px 20px;
+  color: #c62828;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  font-size: 13px;
 }
 
 .modalFieldsTable {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: white;
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06), 0 0 0 1px rgba(0, 0, 0, 0.04);
+  overflow: hidden;
 }
 
 .modalFieldRow {
-  border-bottom: 1px solid #f0f0f0;
   transition: background 0.15s;
 
   &:hover {
-    background: #f8f9fa;
+    background: #f8fafc;
   }
 
-  &:last-child {
-    border-bottom: none;
+  &:not(:last-child) {
+    td {
+      border-bottom: 1px solid #f0f2f5;
+    }
   }
 }
 
 .modalFieldLabel {
-  padding: 12px 16px 12px 8px;
-  font-size: 13px;
+  padding: 14px 20px 14px 12px;
+  font-size: 12.5px;
   font-weight: 600;
-  color: #555;
-  width: 160px;
+  color: #64748b;
+  text-transform: none;
+  letter-spacing: 0.01em;
+  width: 170px;
   vertical-align: middle;
+  background: #fafbfc;
 }
 
 .modalFieldValue {
-  padding: 12px 8px;
+  padding: 14px 12px;
   font-size: 14px;
-  color: #1a1a1a;
+  color: #1e293b;
   vertical-align: middle;
 }
 
 .modalFieldRemove {
-  width: 32px;
+  width: 36px;
   padding: 8px 4px;
   vertical-align: middle;
 }
@@ -803,15 +863,15 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   border: none;
-  border-radius: 50%;
+  border-radius: 8px;
   background: transparent;
-  color: #bbb;
+  color: #cbd5e1;
   font-size: 10px;
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
+  transition: all 0.15s;
   opacity: 0;
 
   .modalFieldRow:hover & {
@@ -819,33 +879,35 @@
   }
 
   &:hover {
-    background: #ffebee;
-    color: #d32f2f;
+    background: #fef2f2;
+    color: #ef4444;
   }
 }
 
 .modalAddFieldSection {
-  margin-top: 16px;
+  margin-top: 20px;
   position: relative;
 }
 
 .modalAddFieldBtn {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 16px;
-  border: 1px dashed #bbb;
-  border-radius: 6px;
-  background: transparent;
-  color: #666;
+  gap: 8px;
+  padding: 10px 20px;
+  border: 2px dashed #d1d5db;
+  border-radius: 10px;
+  background: white;
+  color: #6b7280;
   font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
   font-family: inherit;
-  transition: border-color 0.2s, color 0.2s;
+  transition: all 0.2s;
 
   &:hover {
-    border-color: #1a365d;
+    border-color: #2a5298;
     color: #1a365d;
+    background: #f0f4ff;
   }
 }
 
@@ -853,65 +915,328 @@
   position: absolute;
   top: 100%;
   right: 0;
-  margin-top: 4px;
+  margin-top: 6px;
   background: white;
-  border: 1px solid #ddd;
-  border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+  border: 1px solid #e2e5ea;
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.04);
   z-index: 100;
-  min-width: 320px;
-  max-height: 280px;
+  min-width: 340px;
+  max-height: 300px;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .fieldPickerTitle {
-  padding: 10px 16px;
+  padding: 12px 18px;
   font-size: 13px;
   font-weight: 600;
-  color: #444;
-  border-bottom: 1px solid #eee;
+  color: #374151;
+  border-bottom: 1px solid #f0f2f5;
+  background: #fafbfc;
 }
 
 .fieldPickerList {
   overflow-y: auto;
   flex: 1;
+  padding: 4px;
 }
 
 .fieldPickerEmpty {
-  padding: 16px;
+  padding: 20px;
   text-align: center;
-  color: #999;
+  color: #9ca3af;
   font-size: 13px;
 }
 
 .fieldPickerItem {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
-  padding: 8px 16px;
+  padding: 9px 14px;
   border: none;
+  border-radius: 8px;
   background: transparent;
   text-align: right;
   font-size: 13px;
-  color: #333;
+  color: #374151;
   cursor: pointer;
   font-family: inherit;
   transition: background 0.15s;
 
   &:hover {
-    background: #f0f4ff;
+    background: #eff6ff;
   }
 }
 
 .fieldPickerItemIcon {
   font-size: 11px;
-  color: #1a365d;
+  color: #2a5298;
 }
 
 .fieldPickerItemType {
   font-size: 11px;
-  color: #999;
+  color: #9ca3af;
   margin-right: auto;
+}
+
+// Approval toggle
+.approvalToggleSection {
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid #e5e7eb;
+}
+
+.approvalToggleBtn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 24px;
+  border: 2px solid #d1d5db;
+  border-radius: 10px;
+  background: white;
+  color: #6b7280;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.2s;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+
+  &:hover {
+    border-color: #9ca3af;
+    background: #f9fafb;
+  }
+}
+
+.approvalToggleActive {
+  border-color: #22c55e;
+  background: #f0fdf4;
+  color: #16a34a;
+  box-shadow: 0 1px 2px rgba(34, 197, 94, 0.12);
+
+  &:hover {
+    background: #dcfce7;
+    border-color: #16a34a;
+  }
+}
+
+// Empty placeholder for specs tab
+.modalEmptyPlaceholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 64px 24px;
+  color: #9ca3af;
+  background: white;
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06), 0 0 0 1px rgba(0, 0, 0, 0.04);
+}
+
+.modalEmptyIcon {
+  font-size: 48px;
+  color: #d1d5db;
+  margin-bottom: 16px;
+}
+
+.modalEmptyText {
+  font-size: 15px;
+  color: #9ca3af;
+}
+
+// Inline edit
+.fieldValueWithEdit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.inlineEditBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 12px;
+  cursor: pointer;
+  opacity: 0;
+  transition: all 0.15s;
+
+  .modalFieldRow:hover & {
+    opacity: 1;
+  }
+
+  &:hover {
+    color: #2a5298;
+    background: #eff6ff;
+  }
+}
+
+.inlineEditContainer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.inlineEditInput {
+  flex: 1;
+  padding: 7px 12px;
+  border: 1.5px solid #2a5298;
+  border-radius: 8px;
+  font-size: 14px;
+  font-family: inherit;
+  direction: rtl;
+  outline: none;
+  background: white;
+  transition: box-shadow 0.15s;
+
+  &:focus {
+    box-shadow: 0 0 0 3px rgba(42, 82, 152, 0.15);
+  }
+}
+
+.inlineEditSave {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 8px;
+  background: #f0fdf4;
+  color: #16a34a;
+  font-size: 14px;
+  cursor: pointer;
+  transition: all 0.15s;
+
+  &:hover {
+    background: #dcfce7;
+  }
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+}
+
+.inlineEditCancel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 8px;
+  background: #fef2f2;
+  color: #ef4444;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+
+  &:hover {
+    background: #fecaca;
+  }
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+}
+
+.inlineEditError {
+  margin-top: 6px;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: #dc2626;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+}
+
+// Upload button
+.uploadSection {
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid #e5e7eb;
+}
+
+.uploadBtn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 24px;
+  border: 2px dashed #2a5298;
+  border-radius: 10px;
+  background: #eff6ff;
+  color: #1a365d;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.2s;
+
+  &:hover {
+    background: #dbeafe;
+    border-style: solid;
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+}
+
+.inspectorFilesList {
+  margin-top: 20px;
+}
+
+.inspectorFilesTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: #64748b;
+  margin-bottom: 10px;
+}
+
+.uploadSuccess {
+  margin-top: 10px;
+  padding: 10px 16px;
+  background: #f0fdf4;
+  color: #16a34a;
+  border: 1px solid #bbf7d0;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+// Specs tab
+.specsTab {
+  min-height: 120px;
+}
+
+.specFileIcon {
+  width: 40px;
+  padding: 12px 8px;
+  text-align: center;
+  font-size: 20px;
+  color: #2a5298;
+  vertical-align: middle;
+}
+
+.specFileLink {
+  color: #1a365d;
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 500;
+  transition: color 0.15s;
+
+  &:hover {
+    text-decoration: underline;
+    color: #2a5298;
+  }
 }
