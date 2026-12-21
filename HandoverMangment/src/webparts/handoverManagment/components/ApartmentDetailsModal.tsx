@@ -62,6 +62,7 @@ interface IApartmentDetailsModalProps {
   service: BuildingService;
   listName: string;
   statusConfig: IStatusConfig;
+  availableFields: Set<string>;
   onDismiss: () => void;
 }
 

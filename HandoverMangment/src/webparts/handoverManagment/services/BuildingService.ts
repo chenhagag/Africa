@@ -35,6 +35,7 @@ export class BuildingService {
   private _spHttpClient: SPHttpClient;
   private _siteUrl: string;
   private _buildingIdCache: Record<string, number> = {};
+  private _availableFieldsCache: Record<string, Set<string>> = {};
 
   constructor(spHttpClient: SPHttpClient, siteUrl: string) {
     this._spHttpClient = spHttpClient;
@@ -43,6 +44,11 @@ export class BuildingService {
 
   private _divideModeCache: Record<string, DivideMode> = {};
   private _statusConfigCache: Record<string, IStatusConfig> = {};
+
+  /** Escape single quotes for use inside SP REST API getbytitle('...') */
+  private _escapeTitle(title: string): string {
+    return title.replace(/'/g, "''");
+  }
 
   private static _CATEGORY_MAP: Record<string, keyof IStatusConfig> = {
     'מכירה': 'sale',
@@ -103,69 +109,112 @@ export class BuildingService {
     return this._statusConfigCache[buildingTitle] || {};
   }
 
+  /** Fetches the set of available field internal names for a list. Cached per list. */
+  public getAvailableFields(listName: string): Promise<Set<string>> {
+    if (this._availableFieldsCache[listName]) {
+      return Promise.resolve(this._availableFieldsCache[listName]);
+    }
+    return this.getListFields(listName).then(fields => {
+      const names = new Set<string>();
+      fields.forEach(f => names.add(f.InternalName));
+      this._availableFieldsCache[listName] = names;
+      return names;
+    });
+  }
+
+  private static readonly APARTMENT_FIELDS: string[] = [
+    'Id', 'Title', 'msrAppNum', 'Floor', 'Tower', 'msrAppStatus',
+    'HandoverStatus', 'FinishStatus', 'ApartmentType', 'Rooms',
+    'Standard', 'ShadowNumber', 'ContentTypeId', 'SpaceUnits', 'PublicUnitType'
+  ];
+
+  // Fields that always exist on any SP list (no need to check availability)
+  private static readonly ALWAYS_AVAILABLE = new Set(['Id', 'Title', 'ContentTypeId']);
+
   public getApartments(listName: string): Promise<IApartment[]> {
     const divideMode = this._divideModeCache[listName] || 'none';
-    const baseFields = 'Id,Title,msrAppNum,Floor,Tower,msrAppStatus,HandoverStatus,FinishStatus,ApartmentType,Rooms,Standard,ShadowNumber,ContentTypeId,SpaceUnits,PublicUnitType';
-    const fields = divideMode === 'Directions' ? baseFields + ',Direction' : baseFields;
-    const url = `${this._siteUrl}/_api/web/lists/getbytitle('${listName}')/items?$select=${fields}&$top=5000&$orderby=Id`;
-    return this._spHttpClient.get(url, SPHttpClient.configurations.v1)
-      .then((response: SPHttpClientResponse) => response.json())
-      .then((data: { value?: Array<Record<string, unknown>> }) => {
-        const items = data.value || [];
 
-        return items.map((item: Record<string, unknown>, index: number) => {
-          const spaceUnits = parseInt(String(item.SpaceUnits || '0'), 10) || 0;
-          const isPublicUnit = spaceUnits > 0;
+    return this.getAvailableFields(listName).then(available => {
+      // Build $select dynamically — only request fields that exist in the list
+      const requested = BuildingService.APARTMENT_FIELDS.filter(f =>
+        BuildingService.ALWAYS_AVAILABLE.has(f) || available.has(f)
+      );
+      if (divideMode === 'Directions' && available.has('Direction')) {
+        requested.push('Direction');
+      }
+      const fields = requested.join(',');
 
-          let apartmentNumber = 0;
-          if (!isPublicUnit) {
-            const rawAppNum = item.msrAppNum;
-            if (rawAppNum !== undefined && rawAppNum !== null) {
-              apartmentNumber = parseInt(String(rawAppNum), 10) || 0;
+      const hasFloor = available.has('Floor');
+      const url = `${this._siteUrl}/_api/web/lists/getbytitle('${this._escapeTitle(listName)}')/items?$select=${fields}&$top=5000&$orderby=Id`;
+      return this._spHttpClient.get(url, SPHttpClient.configurations.v1)
+        .then((response: SPHttpClientResponse) => response.json())
+        .then((data: { value?: Array<Record<string, unknown>> }) => {
+          const items = data.value || [];
+
+          // If Floor is missing, we calculate it: 5 apartments per floor
+          const APTS_PER_FLOOR = 5;
+
+          return items.map((item: Record<string, unknown>, index: number) => {
+            const spaceUnits = parseInt(String(item.SpaceUnits || '0'), 10) || 0;
+            const isPublicUnit = spaceUnits > 0;
+
+            let apartmentNumber = 0;
+            if (!isPublicUnit) {
+              const rawAppNum = item.msrAppNum;
+              if (rawAppNum !== undefined && rawAppNum !== null) {
+                apartmentNumber = parseInt(String(rawAppNum), 10) || 0;
+              }
+              if (apartmentNumber <= 0) {
+                const extracted = this._extractApartmentNumber(String(item.Title || ''));
+                apartmentNumber = extracted > 0 ? extracted : (index + 1);
+              }
             }
-            if (apartmentNumber <= 0) {
-              const extracted = this._extractApartmentNumber(String(item.Title || ''));
-              apartmentNumber = extracted > 0 ? extracted : (index + 1);
-            }
-          }
 
-          const floor = (item.Floor !== undefined && item.Floor !== null) ? Number(item.Floor) : 0;
-          const tower = String(item.Tower || '');
-          const apartmentType = String(item.ApartmentType || '');
-
-          // Derive standard from apartment type if Standard field is empty
-          let standard = String(item.Standard || '');
-          if (!standard && apartmentType) {
-            const upper = apartmentType.toUpperCase();
-            if (upper.indexOf('PH') === 0) {
-              standard = 'פנטהאוס';
-            } else if (upper.charAt(upper.length - 1) === 'P') {
-              standard = 'פרימיום';
+            let floor: number;
+            if (hasFloor) {
+              floor = (item.Floor !== undefined && item.Floor !== null) ? Number(item.Floor) : 0;
             } else {
-              standard = 'סטנדרט';
+              // Fallback: 5 apartments per floor
+              floor = isPublicUnit ? 0 : Math.floor((apartmentNumber - 1) / APTS_PER_FLOOR) + 1;
             }
-          }
 
-          return {
-            id: Number(item.Id),
-            title: String(item.Title || ''),
-            apartmentNumber,
-            floor,
-            tower,
-            direction: String(item.Direction || ''),
-            saleStatus: String(item.msrAppStatus || ''),
-            handoverStatus: String(item.HandoverStatus || ''),
-            finishStatus: String(item.FinishStatus || ''),
-            apartmentType,
-            rooms: parseInt(String(item.Rooms || '0'), 10) || 0,
-            standard,
-            shadowNumber: parseInt(String(item.ShadowNumber || '0'), 10) || 0,
-            isPublicUnit,
-            spaceUnits: isPublicUnit ? spaceUnits : 1,
-            publicUnitType: String(item.PublicUnitType || '')
-          };
+            const tower = String(item.Tower || '');
+            const apartmentType = String(item.ApartmentType || '');
+
+            // Derive standard from apartment type if Standard field is empty
+            let standard = String(item.Standard || '');
+            if (!standard && apartmentType) {
+              const upper = apartmentType.toUpperCase();
+              if (upper.indexOf('PH') === 0) {
+                standard = 'פנטהאוס';
+              } else if (upper.charAt(upper.length - 1) === 'P') {
+                standard = 'פרימיום';
+              } else {
+                standard = 'סטנדרט';
+              }
+            }
+
+            return {
+              id: Number(item.Id),
+              title: String(item.Title || ''),
+              apartmentNumber,
+              floor,
+              tower,
+              direction: String(item.Direction || ''),
+              saleStatus: String(item.msrAppStatus || ''),
+              handoverStatus: String(item.HandoverStatus || ''),
+              finishStatus: String(item.FinishStatus || ''),
+              apartmentType,
+              rooms: parseInt(String(item.Rooms || '0'), 10) || 0,
+              standard,
+              shadowNumber: parseInt(String(item.ShadowNumber || '0'), 10) || 0,
+              isPublicUnit,
+              spaceUnits: isPublicUnit ? spaceUnits : 1,
+              publicUnitType: String(item.PublicUnitType || '')
+            };
+          });
         });
-      });
+    });
   }
 
   public getItemFormUrl(listName: string, itemId: number): string {
@@ -173,14 +222,14 @@ export class BuildingService {
   }
 
   public getListFields(listName: string): Promise<IFieldInfo[]> {
-    const url = `${this._siteUrl}/_api/web/lists/getbytitle('${listName}')/fields?$filter=Hidden eq false and ReadOnlyField eq false&$select=InternalName,Title,TypeAsString&$top=200`;
+    const url = `${this._siteUrl}/_api/web/lists/getbytitle('${this._escapeTitle(listName)}')/fields?$filter=Hidden eq false and ReadOnlyField eq false&$select=InternalName,Title,TypeAsString&$top=200`;
     return this._spHttpClient.get(url, SPHttpClient.configurations.v1)
       .then((response: SPHttpClientResponse) => response.json())
       .then((data: { value?: IFieldInfo[] }) => data.value || []);
   }
 
   public getItemAllFields(listName: string, itemId: number): Promise<Record<string, unknown>> {
-    const url = `${this._siteUrl}/_api/web/lists/getbytitle('${listName}')/items(${itemId})`;
+    const url = `${this._siteUrl}/_api/web/lists/getbytitle('${this._escapeTitle(listName)}')/items(${itemId})`;
     return this._spHttpClient.get(url, SPHttpClient.configurations.v1)
       .then((response: SPHttpClientResponse) => response.json());
   }
@@ -191,7 +240,7 @@ export class BuildingService {
 
   public updateItemField(listName: string, itemId: number, fieldName: string, value: unknown): Promise<void> {
     return this._getListItemEntityType(listName).then(entityType => {
-      const url = `${this._siteUrl}/_api/web/lists/getbytitle('${listName}')/items(${itemId})`;
+      const url = `${this._siteUrl}/_api/web/lists/getbytitle('${this._escapeTitle(listName)}')/items(${itemId})`;
       const body: Record<string, unknown> = {};
       body[fieldName] = value;
       if (entityType) {
@@ -223,7 +272,7 @@ export class BuildingService {
     if (this._entityTypeCache[listName]) {
       return Promise.resolve(this._entityTypeCache[listName]);
     }
-    const url = `${this._siteUrl}/_api/web/lists/getbytitle('${listName}')?$select=ListItemEntityTypeFullName`;
+    const url = `${this._siteUrl}/_api/web/lists/getbytitle('${this._escapeTitle(listName)}')?$select=ListItemEntityTypeFullName`;
     return this._spHttpClient.get(url, SPHttpClient.configurations.v1)
       .then((response: SPHttpClientResponse) => response.json())
       .then((data: { ListItemEntityTypeFullName?: string }) => {
@@ -237,7 +286,7 @@ export class BuildingService {
     if (this._buildingIdCache[buildingTitle]) {
       return Promise.resolve(this._buildingIdCache[buildingTitle]);
     }
-    const url = `${this._siteUrl}/_api/web/lists/getbytitle('Buildings')/items?$filter=Title eq '${encodeURIComponent(buildingTitle)}'&$select=Id&$top=1`;
+    const url = `${this._siteUrl}/_api/web/lists/getbytitle('Buildings')/items?$filter=Title eq '${this._escapeTitle(buildingTitle)}'&$select=Id&$top=1`;
     return this._spHttpClient.get(url, SPHttpClient.configurations.v1)
       .then((response: SPHttpClientResponse) => response.json())
       .then((data: { value?: Array<Record<string, unknown>> }) => {
@@ -313,7 +362,7 @@ export class BuildingService {
     return this._getBuildingId(building).then(buildingId => {
       if (!buildingId) return;
       // Check if a record exists for this building+viewKey
-      const filterUrl = `${this._siteUrl}/_api/web/lists/getbytitle('${listTitle}')/items?$filter=BuildingId eq ${buildingId} and ViewKey eq '${viewKey}'&$select=Id&$top=1`;
+      const filterUrl = `${this._siteUrl}/_api/web/lists/getbytitle('${this._escapeTitle(listTitle)}')/items?$filter=BuildingId eq ${buildingId} and ViewKey eq '${viewKey}'&$select=Id&$top=1`;
       return this._spHttpClient.get(filterUrl, SPHttpClient.configurations.v1)
         .then((response: SPHttpClientResponse) => response.json())
         .then((data: { value?: Array<Record<string, unknown>> }) => {
@@ -323,7 +372,7 @@ export class BuildingService {
             return this.updateItemField(listTitle, itemId, 'Fields', fieldsJson);
           } else {
             return this._getListItemEntityType(listTitle).then(entityType => {
-              const url = `${this._siteUrl}/_api/web/lists/getbytitle('${listTitle}')/items`;
+              const url = `${this._siteUrl}/_api/web/lists/getbytitle('${this._escapeTitle(listTitle)}')/items`;
               const body: Record<string, unknown> = {
                 BuildingId: buildingId,
                 ViewKey: viewKey,
@@ -356,7 +405,7 @@ export class BuildingService {
       if (!buildingId) return [];
       const libraryTitle = 'קבצי מפקח';
       const filter = `BuildingId eq ${buildingId} and Appartment eq '${apartmentNumber}'`;
-      const url = `${this._siteUrl}/_api/web/lists/getbytitle('${encodeURIComponent(libraryTitle)}')/items?$select=Id,Title,FileLeafRef,FileRef,BuildingId,Appartment&$filter=${encodeURIComponent(filter)}&$top=500`;
+      const url = `${this._siteUrl}/_api/web/lists/getbytitle('${this._escapeTitle(libraryTitle)}')/items?$select=Id,Title,FileLeafRef,FileRef,BuildingId,Appartment&$filter=${encodeURIComponent(filter)}&$top=500`;
       return this._spHttpClient.get(url, SPHttpClient.configurations.v1)
         .then((response: SPHttpClientResponse) => {
           if (!response.ok) return [];
@@ -379,7 +428,7 @@ export class BuildingService {
   public uploadInspectorFile(buildingTitle: string, apartmentNumber: string, file: File): Promise<void> {
     const libraryTitle = 'קבצי מפקח';
     // Step 1: upload file
-    const uploadUrl = `${this._siteUrl}/_api/web/lists/getbytitle('${encodeURIComponent(libraryTitle)}')/RootFolder/Files/add(url='${encodeURIComponent(file.name)}',overwrite=true)`;
+    const uploadUrl = `${this._siteUrl}/_api/web/lists/getbytitle('${this._escapeTitle(libraryTitle)}')/RootFolder/Files/add(url='${encodeURIComponent(file.name)}',overwrite=true)`;
     return file.arrayBuffer().then(buffer => {
       const options: ISPHttpClientOptions = {
         headers: {
@@ -404,7 +453,7 @@ export class BuildingService {
           return this._getBuildingId(buildingTitle).then(buildingId => {
             if (!buildingId) return;
             return this._getListItemEntityType(libraryTitle).then(entityType => {
-              const metaUrl = `${this._siteUrl}/_api/web/lists/getbytitle('${encodeURIComponent(libraryTitle)}')/items(${itemId})`;
+              const metaUrl = `${this._siteUrl}/_api/web/lists/getbytitle('${this._escapeTitle(libraryTitle)}')/items(${itemId})`;
               const body: Record<string, unknown> = {
                 BuildingId: buildingId,
                 Appartment: apartmentNumber
@@ -438,7 +487,7 @@ export class BuildingService {
       if (!buildingId) return [];
       const libraryTitle = 'מפרטים ותכניות';
       const filter = `BuildingId eq ${buildingId} and Model eq '${model}'`;
-      const specsUrl = `${this._siteUrl}/_api/web/lists/getbytitle('${encodeURIComponent(libraryTitle)}')/items?$select=Id,Title,FileLeafRef,FileRef,BuildingId,Model&$filter=${encodeURIComponent(filter)}&$top=500`;
+      const specsUrl = `${this._siteUrl}/_api/web/lists/getbytitle('${this._escapeTitle(libraryTitle)}')/items?$select=Id,Title,FileLeafRef,FileRef,BuildingId,Model&$filter=${encodeURIComponent(filter)}&$top=500`;
       return this._spHttpClient.get(specsUrl, SPHttpClient.configurations.v1)
         .then((response: SPHttpClientResponse) => {
           if (!response.ok) return [];

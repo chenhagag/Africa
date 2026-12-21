@@ -33,6 +33,7 @@ interface IHandoverManagmentState {
   selectedList: string;
   divideMode: DivideMode;
   statusConfig: IStatusConfig;
+  availableFields: Set<string>;
   loading: boolean;
   error: string;
   activeTab: TabKey;
@@ -51,6 +52,7 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
       selectedList: props.listName,
       divideMode: 'Buildings',
       statusConfig: {},
+      availableFields: new Set<string>(),
       loading: true,
       error: '',
       activeTab: 'towers',
@@ -93,10 +95,13 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
     }
 
     this.setState({ loading: true, error: '' });
-    this._service.getApartments(selectedList)
-      .then(apartments => {
+    Promise.all([
+      this._service.getApartments(selectedList),
+      this._service.getAvailableFields(selectedList)
+    ])
+      .then(([apartments, availableFields]) => {
         apartments.sort((a, b) => a.apartmentNumber - b.apartmentNumber);
-        this.setState({ apartments, loading: false });
+        this.setState({ apartments, availableFields, loading: false });
       })
       .catch(err => {
         this.setState({ error: `שגיאה בטעינת דירות: ${err.message}`, loading: false });
@@ -116,19 +121,27 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
   }
 
   private _hasSaleStatus(): boolean {
+    // If msrAppStatus field doesn't exist in the list, no sale status
+    if (this.state.availableFields.size > 0 && !this.state.availableFields.has('msrAppStatus')) return false;
     const cfg = this.state.statusConfig;
     // If StatusManagement is empty (no categories defined), show all defaults
     return !cfg.sale && !cfg.finish && !cfg.handover || !!cfg.sale;
   }
 
   private _hasFinishStatus(): boolean {
+    if (this.state.availableFields.size > 0 && !this.state.availableFields.has('FinishStatus')) return false;
     const cfg = this.state.statusConfig;
     return !cfg.sale && !cfg.finish && !cfg.handover || !!cfg.finish;
   }
 
   private _hasHandoverStatus(): boolean {
+    if (this.state.availableFields.size > 0 && !this.state.availableFields.has('HandoverStatus')) return false;
     const cfg = this.state.statusConfig;
     return !cfg.sale && !cfg.finish && !cfg.handover || !!cfg.handover;
+  }
+
+  private _hasField(fieldName: string): boolean {
+    return this.state.availableFields.size === 0 || this.state.availableFields.has(fieldName);
   }
 
   private _getApartmentColor(apt: IApartment): string {
@@ -144,9 +157,9 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
 
   private _buildTooltip(apt: IApartment): string {
     const lines: string[] = [`דירה ${apt.apartmentNumber}`];
-    if (apt.apartmentType) lines.push(`טיפוס: ${apt.apartmentType}`);
-    if (apt.rooms) lines.push(`חדרים: ${apt.rooms}`);
-    if (apt.standard) lines.push(`סוג: ${apt.standard}`);
+    if (this._hasField('ApartmentType') && apt.apartmentType) lines.push(`טיפוס: ${apt.apartmentType}`);
+    if (this._hasField('Rooms') && apt.rooms) lines.push(`חדרים: ${apt.rooms}`);
+    if (this._hasField('Standard') && apt.standard) lines.push(`סוג: ${apt.standard}`);
     if (this._hasSaleStatus() && apt.saleStatus) lines.push(`מכירה: ${apt.saleStatus}`);
     if (this._hasHandoverStatus() && apt.handoverStatus) lines.push(`מסירה: ${apt.handoverStatus}`);
     if (this._hasFinishStatus() && apt.finishStatus) lines.push(`גמר: ${apt.finishStatus}`);
@@ -158,7 +171,7 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
       const listName = option.key as string;
       const divideMode = this._service.getDivideMode(listName);
       const statusConfig = this._service.getStatusConfig(listName);
-      this.setState({ selectedList: listName, divideMode, statusConfig }, () => this._loadApartments());
+      this.setState({ selectedList: listName, divideMode, statusConfig, availableFields: new Set<string>() }, () => this._loadApartments());
     }
   }
 
@@ -242,7 +255,7 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
   }
 
   private _renderSummaryTable(apartments: IApartment[]): React.ReactElement {
-    const { divideMode } = this.state;
+    const divideMode = this._getEffectiveDivideMode();
     const saleStatuses = this._hasSaleStatus() ? this._getSaleStatuses() : [];
     const colCount = saleStatuses.length + 1; // +1 for total
 
@@ -367,7 +380,7 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
   }
 
   private _renderHandoverStatus(apartments: IApartment[]): React.ReactElement {
-    const { divideMode } = this.state;
+    const divideMode = this._getEffectiveDivideMode();
     const nonPublic = apartments.filter(function(a) { return !a.isPublicUnit; });
     const handoverStatuses = this._getHandoverStatuses();
 
@@ -518,7 +531,7 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
   }
 
   private _renderTypeBreakdown(apartments: IApartment[]): React.ReactElement {
-    const { divideMode } = this.state;
+    const divideMode = this._getEffectiveDivideMode();
     const nonPublic = apartments.filter(function(a) { return !a.isPublicUnit; });
     const saleStatuses = this._hasSaleStatus() ? this._getSaleStatuses() : [];
     const colCount = saleStatuses.length + 1; // +1 for total
@@ -734,7 +747,7 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
                           <span className={styles.handoverIcon}>{handoverIcon}</span>
                         )}
                         <span className={styles.apartmentNumber}>{apt.apartmentNumber}</span>
-                        {apt.apartmentType && (
+                        {this._hasField('ApartmentType') && apt.apartmentType && (
                           <span className={styles.apartmentType}>{apt.apartmentType}</span>
                         )}
                       </div>
@@ -830,7 +843,7 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
                           <span className={styles.handoverIcon}>{handoverIcon}</span>
                         )}
                         <span className={styles.apartmentNumber}>{apt.apartmentNumber}</span>
-                        {apt.apartmentType && (
+                        {this._hasField('ApartmentType') && apt.apartmentType && (
                           <span className={styles.apartmentType}>{apt.apartmentType}</span>
                         )}
                       </div>
@@ -889,8 +902,17 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
     );
   }
 
+  /** Effective divide mode — falls back to 'none' if Tower field is missing */
+  private _getEffectiveDivideMode(): DivideMode {
+    const { divideMode } = this.state;
+    if (divideMode === 'Buildings' && !this._hasField('Tower')) return 'none';
+    if (divideMode === 'Directions' && !this._hasField('Direction')) return 'none';
+    return divideMode;
+  }
+
   public render(): React.ReactElement<IHandoverManagmentProps> {
-    const { apartments, lists, selectedList, divideMode, loading, error, activeTab, selectedApartment } = this.state;
+    const { apartments, lists, selectedList, loading, error, activeTab, selectedApartment } = this.state;
+    const divideMode = this._getEffectiveDivideMode();
     const towers = this._groupByTower(apartments);
     const hasTowerData = towers.south.length > 0 || towers.north.length > 0;
     const hasMiddle = towers.middle.length > 0;
@@ -1056,6 +1078,7 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
             service={this._service}
             listName={selectedList}
             statusConfig={this.state.statusConfig}
+            availableFields={this.state.availableFields}
             onDismiss={this._onModalDismiss}
           />
         )}
