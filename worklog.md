@@ -11,7 +11,18 @@
 ### CDN — תיקון למשתמשים חיצוניים
 - **בעיה:** משתמשים חיצוניים לא יכלו לטעון JS מ-App Catalog (`/sites/appcatalog/ClientSideAssets/`). SharePoint החזיר HTML במקום JS → `MIME type text/html is not executable`.
 - **פתרון:** `includeClientSideAssets: false` + `cdnBasePath` מצביע לספריית `CDN` באתר mesirot שלמשתמשים חיצוניים יש גישה אליה.
-- **Deploy חדש:** אחרי `gulp bundle --ship` + `gulp package-solution --ship` — להעלות את כל קבצי `dist/` לספריית CDN, ואת ה-sppkg ל-App Catalog.
+
+### ⚠️ תהליך Deploy — חובה לכל גרסה
+כל build מייצר hash חדש בשם קבצי ה-JS. ה-sppkg מצביע על ה-hash הזה. אם ה-CDN לא מעודכן — 404.
+
+**סדר פעולות:**
+1. `gulp clean && gulp bundle --ship`
+2. `gulp package-solution --ship`
+3. **מחיקת כל הקבצים** מספריית CDN ב-SharePoint
+4. **העלאת כל הקבצים** מתיקיית `dist/` ל-CDN (בלי `.map` ו-`LICENSE`)
+5. העלאת ה-sppkg ל-App Catalog
+
+**שלבים 3+4+5 תמיד ביחד. אף פעם לא אחד בלי השני.**
 
 ### פרויקט מרובה בניינים (Multi-Building)
 - **רעיון:** ברשימת Buildings שדה `Buildings` מכיל שמות רשימות מופרדי `;` (למשל `"סביונים בניין 1;סביונים בניין 2;סביונים בניין 3;"`). כל רשימה = בניין נפרד.
