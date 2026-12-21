@@ -15,7 +15,7 @@ export interface IFieldInfo {
   TypeAsString: string;
 }
 
-export type UserRole = 'manager' | 'inspector' | 'viewer';
+export type UserRole = 'owner' | 'manager' | 'inspector' | 'viewer';
 
 export interface IStatusConfig {
   sale?: string[];
@@ -29,6 +29,7 @@ export interface ISpecFile {
   url: string;
   building: string;
   model: string;
+  validationDate: string;
 }
 
 export class BuildingService {
@@ -36,6 +37,7 @@ export class BuildingService {
   private _siteUrl: string;
   private _buildingIdCache: Record<string, number> = {};
   private _availableFieldsCache: Record<string, Set<string>> = {};
+  private _subBuildingsCache: Record<string, string[]> = {};
 
   constructor(spHttpClient: SPHttpClient, siteUrl: string) {
     this._spHttpClient = spHttpClient;
@@ -77,7 +79,7 @@ export class BuildingService {
 
   public getLists(): Promise<IListInfo[]> {
     // Load buildings from the Building list — Title is used as the SP list name
-    const url = `${this._siteUrl}/_api/web/lists/getbytitle('Buildings')/items?$select=Id,Title,Divide,StatusManagement&$top=500&$orderby=Title`;
+    const url = `${this._siteUrl}/_api/web/lists/getbytitle('Buildings')/items?$select=Id,Title,Divide,StatusManagement,Buildings&$top=500&$orderby=Title`;
     return this._spHttpClient.get(url, SPHttpClient.configurations.v1)
       .then((response: SPHttpClientResponse) => response.json())
       .then((data: { value?: Array<Record<string, unknown>> }) => {
@@ -87,10 +89,15 @@ export class BuildingService {
           const id = Number(item.Id);
           const divide = (String(item.Divide || 'none')) as DivideMode;
           const statusRaw = String(item.StatusManagement || '');
+          const buildingsRaw = String(item.Buildings || '');
           // Cache building ID, divide mode and status config by title
           this._buildingIdCache[title] = id;
           this._divideModeCache[title] = divide;
           this._statusConfigCache[title] = this._parseStatusManagement(statusRaw);
+          // Cache sub-buildings (semicolon-separated list names)
+          if (buildingsRaw.trim()) {
+            this._subBuildingsCache[title] = buildingsRaw.split(';').map(s => s.trim()).filter(s => s.length > 0);
+          }
           return {
             Title: title,
             Id: String(id),
@@ -107,6 +114,46 @@ export class BuildingService {
 
   public getStatusConfig(buildingTitle: string): IStatusConfig {
     return this._statusConfigCache[buildingTitle] || {};
+  }
+
+  /** Returns sub-building list names if this is a multi-building project, or empty array */
+  public getSubBuildings(buildingTitle: string): string[] {
+    return this._subBuildingsCache[buildingTitle] || [];
+  }
+
+  /** Returns true if this building is a multi-building project */
+  public isMultiBuilding(buildingTitle: string): boolean {
+    return (this._subBuildingsCache[buildingTitle] || []).length > 0;
+  }
+
+  /** Loads apartments from multiple sub-building lists, tagging each with sourceList */
+  public getMultiListApartments(subBuildings: string[]): Promise<IApartment[]> {
+    return Promise.all(
+      subBuildings.map(listName => this.getApartments(listName))
+    ).then(results => {
+      const all: IApartment[] = [];
+      results.forEach(apts => {
+        apts.forEach(apt => all.push(apt));
+      });
+      return all;
+    });
+  }
+
+  /** Merges available fields from multiple lists into one set */
+  public getMultiListAvailableFields(subBuildings: string[]): Promise<Set<string>> {
+    return Promise.all(
+      subBuildings.map(listName => this.getAvailableFields(listName))
+    ).then(results => {
+      // Intersect: only fields available in ALL lists
+      if (results.length === 0) return new Set<string>();
+      const merged = new Set<string>(results[0]);
+      for (let i = 1; i < results.length; i++) {
+        merged.forEach(f => {
+          if (!results[i].has(f)) merged.delete(f);
+        });
+      }
+      return merged;
+    });
   }
 
   /** Fetches the set of available field internal names for a list. Cached per list. */
@@ -210,7 +257,8 @@ export class BuildingService {
               shadowNumber: parseInt(String(item.ShadowNumber || '0'), 10) || 0,
               isPublicUnit,
               spaceUnits: isPublicUnit ? spaceUnits : 1,
-              publicUnitType: String(item.PublicUnitType || '')
+              publicUnitType: String(item.PublicUnitType || ''),
+              sourceList: listName
             };
           });
         });
@@ -302,9 +350,20 @@ export class BuildingService {
     return Promise.all([
       this._getBuildingId(building),
       this._spHttpClient.get(`${this._siteUrl}/_api/web/currentuser?$select=Email,LoginName`, SPHttpClient.configurations.v1)
-        .then((r: SPHttpClientResponse) => r.json())
+        .then((r: SPHttpClientResponse) => r.json()),
+      // Check if user is in owners group (MembershipGroupId=10)
+      this._spHttpClient.get(`${this._siteUrl}/_api/web/sitegroups/getbyid(10)/CanCurrentUserViewMembership`, SPHttpClient.configurations.v1)
+        .then((r: SPHttpClientResponse) => {
+          if (!r.ok) return false;
+          // If we can view membership, check if user is IN the group
+          return this._spHttpClient.get(`${this._siteUrl}/_api/web/currentuser/Groups?$filter=Id eq 10&$select=Id`, SPHttpClient.configurations.v1)
+            .then((gr: SPHttpClientResponse) => gr.json())
+            .then((gd: { value?: Array<Record<string, unknown>> }) => (gd.value || []).length > 0);
+        })
+        .catch(() => false)
     ])
-      .then(([buildingId, user]: [number, { Email?: string; LoginName?: string }]) => {
+      .then(([buildingId, user, isOwner]: [number, { Email?: string; LoginName?: string }, boolean]) => {
+        if (isOwner) return 'owner' as UserRole;
         if (!buildingId) return 'viewer' as UserRole;
         const email = (user.Email || user.LoginName || '').toLowerCase();
         const amUrl = `${this._siteUrl}/_api/web/lists/getbytitle('AccessManagement')/items?$select=Id,Role,User/EMail&$expand=User&$filter=BuildingId eq ${buildingId}&$top=500`;
@@ -419,7 +478,8 @@ export class BuildingService {
             name: String(item.FileLeafRef || item.Title || ''),
             url: String(item.FileRef || ''),
             building: buildingTitle,
-            model: ''
+            model: '',
+            validationDate: ''
           }));
         });
     }).catch(() => []);
@@ -487,7 +547,7 @@ export class BuildingService {
       if (!buildingId) return [];
       const libraryTitle = 'מפרטים ותכניות';
       const filter = `BuildingId eq ${buildingId} and Model eq '${model}'`;
-      const specsUrl = `${this._siteUrl}/_api/web/lists/getbytitle('${this._escapeTitle(libraryTitle)}')/items?$select=Id,Title,FileLeafRef,FileRef,BuildingId,Model&$filter=${encodeURIComponent(filter)}&$top=500`;
+      const specsUrl = `${this._siteUrl}/_api/web/lists/getbytitle('${this._escapeTitle(libraryTitle)}')/items?$select=Id,Title,FileLeafRef,FileRef,BuildingId,Model,ValidationDate&$filter=${encodeURIComponent(filter)}&$top=500`;
       return this._spHttpClient.get(specsUrl, SPHttpClient.configurations.v1)
         .then((response: SPHttpClientResponse) => {
           if (!response.ok) return [];
@@ -501,7 +561,8 @@ export class BuildingService {
             name: String(item.FileLeafRef || item.Title || ''),
             url: String(item.FileRef || ''),
             building: buildingName,
-            model: String(item.Model || '')
+            model: String(item.Model || ''),
+            validationDate: String(item.ValidationDate || '')
           }));
         });
     }).catch(() => []);

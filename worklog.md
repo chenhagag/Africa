@@ -1,5 +1,47 @@
 # Africa Israel — Worklog
 
+## Handover Management — שדרוגים (2026-12-21)
+
+### v1.0.0.5 — זיהוי שדות דינמי
+- `BuildingService.getAvailableFields()` — שולף שדות קיימים מה-SP list, בונה `$select` דינמית
+- חישוב קומה אוטומטי (5 דירות לקומה) כש-`Floor` לא קיים ברשימה
+- Tooltips וסטטוסים מוצגים רק אם השדה קיים ברשימה
+- פונקציית `_escapeTitle()` לשמות רשימות עם גרשיים
+
+### CDN — תיקון למשתמשים חיצוניים
+- **בעיה:** משתמשים חיצוניים לא יכלו לטעון JS מ-App Catalog (`/sites/appcatalog/ClientSideAssets/`). SharePoint החזיר HTML במקום JS → `MIME type text/html is not executable`.
+- **פתרון:** `includeClientSideAssets: false` + `cdnBasePath` מצביע לספריית `CDN` באתר mesirot שלמשתמשים חיצוניים יש גישה אליה.
+- **Deploy חדש:** אחרי `gulp bundle --ship` + `gulp package-solution --ship` — להעלות את כל קבצי `dist/` לספריית CDN, ואת ה-sppkg ל-App Catalog.
+
+### פרויקט מרובה בניינים (Multi-Building)
+- **רעיון:** ברשימת Buildings שדה `Buildings` מכיל שמות רשימות מופרדי `;` (למשל `"סביונים בניין 1;סביונים בניין 2;סביונים בניין 3;"`). כל רשימה = בניין נפרד.
+- **BuildingService:** `getSubBuildings()`, `isMultiBuilding()`, `getMultiListApartments()` (טוען מכל הרשימות, מתייג `sourceList`), `getMultiListAvailableFields()` (intersection)
+- **IApartment:** שדה חדש `sourceList` — שם הרשימה המקורית
+- **תצוגה:** עד 3 בניינים — זה לצד זה. 4+ — קרוסלה עם peek effect (הצצה לבניין הבא), חצים, נקודות אינדיקטור, אנימציות.
+- **מודאל:** מעביר `sourceList` כ-listName כדי לשלוף נתונים מהרשימה הנכונה
+- **טאבי סיכום:** סיכום מלאי, סטטוס מסירות, פירוט לפי סוג — כולם תומכים בהצגה לפי בניינים
+
+### תרגום שדות לעברית
+- מפת `FIELD_HEBREW_LABELS` ב-`ApartmentDetailsModal.tsx` — Floor→קומה, Tower→מגדל, ApartmentType→טיפוס דירה, Rooms→חדרים, וכו'
+- `_getFieldDisplayName()` בודק קודם את המפה, אח"כ את ה-SP Title
+
+### תיקון ספירת קומות
+- כל מגדל/בניין מציג טווח קומות **שלו** (לא גלובלי)
+- ספירת קומות בכותרת מחושבת לפי טווח מוצג (max-min+1), לא לפי קומות עם דירות בלבד
+- קומות תמיד מתחילות מ-1 — גם אם אין דירות בקומה 1
+
+### גודל מודאל
+- גובה מודאל עלה מ-82vh ל-90vh — מונע גלילה בטאב מסירה וגמר
+
+### טאב "ניהול" (מנהל בניין בלבד)
+- טוען `userRole` מ-AccessManagement בטעינת בניין
+- מוצג רק למנהל בניין (`role === 'manager'`)
+- קישורים: ניהול בניינים, ניהול הרשאות לבניינים, רשימות דירות (כולל כל רשימות המולטי-בניין), מפרטים ותכניות (`/plansDocs/`), ניהול הרשאות אתר SP
+
+### מפרטים ותכניות — עמודת תוקף
+- שדה `ValidationDate` נוסף ל-`ISpecFile` ולשאילתת `getSpecFiles()`
+- טאב מפרטים מציג כותרות טבלה (קובץ, תוקף) עם תאריך בפורמט עברי
+
 ## Contracts — מיגרציה ל-List-Based Storage
 
 ### רקע
@@ -145,6 +187,27 @@
 - 19 שגיאות מיגרציה מ-InfoPath לחקור ולתקן
 - גישת מנהל לחתימה דיגיטלית — מנהל לא יכול לחתום אם "Only their own items" חוסם גישה לדוח העובד. ממתין להחלטת לקוח.
 - UI קבצים מצורפים (קבלות) — מוסתר, להפעיל כשהלקוח יבקש
+
+---
+
+## Handover Management — מסמך אפיון (2026-12-08)
+
+### מה נעשה
+- נכתב מסמך אפיון מלא למערכת: `HandoverMangment/Docs/HandoverManagement_Spec.docx`
+- המסמך כולל: ארכיטקטורת נתונים, תצוגות, מודאל, הרשאות, תכנית מפרטים v2, משימות פתוחות
+- הפרדה ברורה בין מומש (ירוק) / מתוכנן (כחול) / ממתין (אדום)
+- נכתבה תכנית פעולה למפרטים ותכניות v2: `HandoverMangment/Docs/PLAN_SpecsAndPlans_v2.md`
+  - 4 סוגי מפרטים (1:50, 1:100, 1:200, רביעי TBD) עם שיוכים שונים
+  - מנגנון חתימה (SpecSignDate) + alerts על מסמכים שהתעדכנו
+  - טאב "מסמכים שהתעדכנו" בתצוגה הראשית
+
+### המשך — מה צריך בסשן הבא
+- **להרחיב את האפיון ברמה הטכנית:**
+  - איך כל פיצ'ר ממומש מול מנגנוני SharePoint (REST API, Content Types, Lookup columns, event receivers)
+  - פירוט API calls — אילו endpoints, payloads, $filter/$select
+  - שיקולי ביצועים (batch queries, caching, pagination)
+  - מבנה קוד — אילו services ומתודות מטפלים במה
+  - תרשים רכיבים / data flow אם רלוונטי
 
 ---
 

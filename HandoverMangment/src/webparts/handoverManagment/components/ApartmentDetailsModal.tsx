@@ -57,6 +57,22 @@ const STATUS_FIELD_MAP: Record<string, keyof IStatusConfig> = {
   'FinishStatus': 'finish'
 };
 
+// Hebrew labels for fields whose SP Title is in English
+const FIELD_HEBREW_LABELS: Record<string, string> = {
+  'Floor': 'קומה',
+  'Tower': 'מגדל',
+  'ApartmentType': 'טיפוס דירה',
+  'Rooms': 'חדרים',
+  'Standard': 'סטנדרט',
+  'ShadowNumber': 'מספר צל',
+  'HandoverStatus': 'סטטוס מסירה',
+  'FinishStatus': 'סטטוס גמר',
+  'SpaceUnits': 'יחידות שטח',
+  'PublicUnitType': 'סוג יחידה ציבורית',
+  'Direction': 'כיוון',
+  'Title': 'כותרת'
+};
+
 interface IApartmentDetailsModalProps {
   apartment: IApartment;
   service: BuildingService;
@@ -160,6 +176,8 @@ export default class ApartmentDetailsModal extends React.Component<IApartmentDet
   }
 
   private _getFieldDisplayName(internalName: string): string {
+    // Prefer Hebrew label map, then SP field Title, then internal name
+    if (FIELD_HEBREW_LABELS[internalName]) return FIELD_HEBREW_LABELS[internalName];
     const field = this.state.listFields.find(f => f.InternalName === internalName);
     return field ? field.Title : internalName;
   }
@@ -424,6 +442,13 @@ export default class ApartmentDetailsModal extends React.Component<IApartmentDet
                     )}
                     {!this.state.specsLoading && this.state.specFiles.length > 0 && (
                       <table className={styles.modalFieldsTable}>
+                        <thead>
+                          <tr>
+                            <th />
+                            <th className={styles.specColHeader}>קובץ</th>
+                            <th className={styles.specColHeader}>תוקף</th>
+                          </tr>
+                        </thead>
                         <tbody>
                           {this.state.specFiles.map(file => (
                             <tr key={file.id} className={styles.modalFieldRow}>
@@ -434,6 +459,9 @@ export default class ApartmentDetailsModal extends React.Component<IApartmentDet
                                 <a href={file.url} target="_blank" rel="noopener noreferrer" className={styles.specFileLink}>
                                   {file.name}
                                 </a>
+                              </td>
+                              <td className={styles.modalFieldValue}>
+                                {file.validationDate ? new Date(file.validationDate).toLocaleDateString('he-IL') : '—'}
                               </td>
                             </tr>
                           ))}

@@ -1,7 +1,7 @@
 import * as React from 'react';
 import styles from './HandoverManagment.module.scss';
 import type { IHandoverManagmentProps, IApartment, DivideMode } from './IHandoverManagmentProps';
-import { BuildingService, IStatusConfig } from '../services/BuildingService';
+import { BuildingService, IStatusConfig, UserRole } from '../services/BuildingService';
 import { ComboBox, IComboBoxOption, IComboBox } from '@fluentui/react/lib/ComboBox';
 import { Spinner, SpinnerSize } from '@fluentui/react/lib/Spinner';
 import { Icon } from '@fluentui/react/lib/Icon';
@@ -11,7 +11,7 @@ const DEFAULT_SALE_STATUSES = ['פנויה', 'מכורה', 'בעלים', 'הול
 const DEFAULT_FINISH_STATUSES = ['גמר מינימלי', 'גמר מלא סטנדרט', 'גמר מלא טיוב תכנון', 'דירת שיווק'];
 const DEFAULT_HANDOVER_STATUSES = ['זומן לטרום', 'טרום מסירה', 'טרום מסירה מהנדס', 'מסירת חזקה', 'מסירת חזקה מהנדס'];
 
-type TabKey = 'towers' | 'summary' | 'handoverStatus' | 'typeBreakdown';
+type TabKey = 'towers' | 'summary' | 'handoverStatus' | 'typeBreakdown' | 'admin';
 
 const HANDOVER_ICONS: Record<string, string> = {
   'זומן לטרום': '📅',
@@ -31,6 +31,7 @@ interface IHandoverManagmentState {
   apartments: IApartment[];
   lists: IComboBoxOption[];
   selectedList: string;
+  subBuildings: string[];
   divideMode: DivideMode;
   statusConfig: IStatusConfig;
   availableFields: Set<string>;
@@ -38,6 +39,8 @@ interface IHandoverManagmentState {
   error: string;
   activeTab: TabKey;
   selectedApartment: IApartment | null;
+  carouselStart: number;
+  userRole: UserRole;
 }
 
 export default class HandoverManagment extends React.Component<IHandoverManagmentProps, IHandoverManagmentState> {
@@ -50,13 +53,16 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
       apartments: [],
       lists: [],
       selectedList: props.listName,
+      subBuildings: [],
       divideMode: 'Buildings',
       statusConfig: {},
       availableFields: new Set<string>(),
       loading: true,
       error: '',
       activeTab: 'towers',
-      selectedApartment: null
+      selectedApartment: null,
+      carouselStart: 0,
+      userRole: 'viewer' as UserRole
     };
   }
 
@@ -94,18 +100,41 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
       return;
     }
 
-    this.setState({ loading: true, error: '' });
-    Promise.all([
-      this._service.getApartments(selectedList),
-      this._service.getAvailableFields(selectedList)
-    ])
-      .then(([apartments, availableFields]) => {
-        apartments.sort((a, b) => a.apartmentNumber - b.apartmentNumber);
-        this.setState({ apartments, availableFields, loading: false });
-      })
-      .catch(err => {
-        this.setState({ error: `שגיאה בטעינת דירות: ${err.message}`, loading: false });
-      });
+    const subBuildings = this._service.getSubBuildings(selectedList);
+    this.setState({ loading: true, error: '', subBuildings, carouselStart: 0, userRole: 'viewer' as UserRole });
+
+    // Load user role in background
+    this._service.getUserRole(selectedList).then(role => {
+      this.setState({ userRole: role });
+    }).catch(() => { /* keep viewer */ });
+
+    if (subBuildings.length > 0) {
+      // Multi-building project: load from all sub-building lists
+      Promise.all([
+        this._service.getMultiListApartments(subBuildings),
+        this._service.getMultiListAvailableFields(subBuildings)
+      ])
+        .then(([apartments, availableFields]) => {
+          apartments.sort((a, b) => a.apartmentNumber - b.apartmentNumber);
+          this.setState({ apartments, availableFields, loading: false });
+        })
+        .catch(err => {
+          this.setState({ error: `שגיאה בטעינת דירות: ${err.message}`, loading: false });
+        });
+    } else {
+      // Single building: load as before
+      Promise.all([
+        this._service.getApartments(selectedList),
+        this._service.getAvailableFields(selectedList)
+      ])
+        .then(([apartments, availableFields]) => {
+          apartments.sort((a, b) => a.apartmentNumber - b.apartmentNumber);
+          this.setState({ apartments, availableFields, loading: false });
+        })
+        .catch(err => {
+          this.setState({ error: `שגיאה בטעינת דירות: ${err.message}`, loading: false });
+        });
+    }
   }
 
   private _getSaleStatuses(): string[] {
@@ -171,7 +200,7 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
       const listName = option.key as string;
       const divideMode = this._service.getDivideMode(listName);
       const statusConfig = this._service.getStatusConfig(listName);
-      this.setState({ selectedList: listName, divideMode, statusConfig, availableFields: new Set<string>() }, () => this._loadApartments());
+      this.setState({ selectedList: listName, divideMode, statusConfig, availableFields: new Set<string>(), carouselStart: 0 }, () => this._loadApartments());
     }
   }
 
@@ -255,9 +284,15 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
   }
 
   private _renderSummaryTable(apartments: IApartment[]): React.ReactElement {
+    const { subBuildings } = this.state;
+    const isMultiBuilding = subBuildings.length > 0;
     const divideMode = this._getEffectiveDivideMode();
     const saleStatuses = this._hasSaleStatus() ? this._getSaleStatuses() : [];
     const colCount = saleStatuses.length + 1; // +1 for total
+
+    if (isMultiBuilding) {
+      return this._renderMultiBuildingSummaryTable(apartments);
+    }
 
     if (divideMode !== 'Buildings') {
       return this._renderSimpleSummaryTable(apartments);
@@ -334,6 +369,91 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
     );
   }
 
+  private _renderMultiBuildingSummaryTable(apartments: IApartment[]): React.ReactElement {
+    const { subBuildings } = this.state;
+    const saleStatuses = this._hasSaleStatus() ? this._getSaleStatuses() : [];
+    const nonPublic = apartments.filter(a => !a.isPublicUnit);
+    const grouped = this._groupBySourceList(nonPublic);
+
+    const buildingData: Array<{ name: string; data: ReturnType<typeof this._buildDynamicSummary> }> = [];
+    subBuildings.forEach(name => {
+      const apts = grouped.get(name) || [];
+      buildingData.push({ name, data: this._buildDynamicSummary(apts, saleStatuses) });
+    });
+
+    // Merge all types
+    const typesSet: Record<string, boolean> = {};
+    buildingData.forEach(bd => bd.data.types.forEach((t: string) => { typesSet[t] = true; }));
+    const types = Object.keys(typesSet).sort();
+
+    const emptyRow: Record<string, number> = { _total: 0 };
+    saleStatuses.forEach(s => { emptyRow[s] = 0; });
+
+    return (
+      <div className={styles.summarySection}>
+        <h3 className={styles.summaryTitle}>סיכום מלאי דירות</h3>
+        <div className={styles.summaryTableWrapper}>
+          <table className={styles.summaryTable}>
+            <thead>
+              <tr>
+                <th className={styles.thType}>טיפוס</th>
+                {buildingData.map(bd => (
+                  <th key={bd.name} colSpan={saleStatuses.length + 1} className={styles.thSouth}>{bd.name}</th>
+                ))}
+                <th className={styles.thProject}>{'סה"כ'}</th>
+              </tr>
+              <tr>
+                <th className={styles.thType} />
+                {buildingData.map(bd => (
+                  <React.Fragment key={bd.name}>
+                    {saleStatuses.map(s => <th key={s} className={styles.thTotal}>{s}</th>)}
+                    <th className={styles.thTotal}>{'סה"כ'}</th>
+                  </React.Fragment>
+                ))}
+                <th className={styles.thProject} />
+              </tr>
+            </thead>
+            <tbody>
+              {types.map(type => {
+                let projectTotal = 0;
+                return (
+                  <tr key={type}>
+                    <td className={styles.tdType}>{type}</td>
+                    {buildingData.map(bd => {
+                      const r = bd.data.counts[type] || emptyRow;
+                      projectTotal += r._total || 0;
+                      return (
+                        <React.Fragment key={bd.name}>
+                          {saleStatuses.map(s => <td key={s} className={styles.tdTotal}>{r[s] || ''}</td>)}
+                          <td className={styles.tdTotal}>{r._total || 0}</td>
+                        </React.Fragment>
+                      );
+                    })}
+                    <td className={styles.tdProject}>{projectTotal}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+            <tfoot>
+              <tr className={styles.totalRow}>
+                <td className={styles.tdType}>{'סה"כ'}</td>
+                {buildingData.map(bd => (
+                  <React.Fragment key={bd.name}>
+                    {saleStatuses.map(s => <td key={s} className={styles.tdTotal}>{bd.data.totals[s] || 0}</td>)}
+                    <td className={styles.tdTotal}>{bd.data.totals._total || 0}</td>
+                  </React.Fragment>
+                ))}
+                <td className={styles.tdProject}>
+                  {buildingData.reduce((sum, bd) => sum + (bd.data.totals._total || 0), 0)}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+    );
+  }
+
   private _renderSimpleSummaryTable(apartments: IApartment[]): React.ReactElement {
     const saleStatuses = this._hasSaleStatus() ? this._getSaleStatuses() : [];
     const nonPublic = apartments.filter(function(a) { return !a.isPublicUnit; });
@@ -380,6 +500,8 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
   }
 
   private _renderHandoverStatus(apartments: IApartment[]): React.ReactElement {
+    const { subBuildings } = this.state;
+    const isMultiBuilding = subBuildings.length > 0;
     const divideMode = this._getEffectiveDivideMode();
     const nonPublic = apartments.filter(function(a) { return !a.isPublicUnit; });
     const handoverStatuses = this._getHandoverStatuses();
@@ -394,6 +516,64 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
       });
       return counts;
     };
+
+    if (isMultiBuilding) {
+      const grouped = this._groupBySourceList(nonPublic);
+      const buildingCounts = subBuildings.map(name => ({
+        name,
+        counts: countByStatus(grouped.get(name) || [])
+      }));
+
+      return (
+        <div className={styles.summarySection}>
+          <h3 className={styles.summaryTitle}>סטטוס מסירות</h3>
+          <div className={styles.summaryTableWrapper}>
+            <table className={styles.summaryTable}>
+              <thead>
+                <tr>
+                  <th className={styles.thProject}>סטטוס</th>
+                  {buildingCounts.map(bc => (
+                    <th key={bc.name} className={styles.thSouth}>{bc.name}</th>
+                  ))}
+                  <th className={styles.thProject}>{'סה"כ'}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {handoverStatuses.map(status => (
+                  <tr key={status}>
+                    <td className={styles.tdType}>
+                      <span className={styles.statusWithIcon}>
+                        <span className={styles.statusIcon}>{HANDOVER_ICONS[status] || '•'}</span>
+                        {status}
+                      </span>
+                    </td>
+                    {buildingCounts.map(bc => (
+                      <td key={bc.name} className={styles.tdTotal}>{bc.counts[status]}</td>
+                    ))}
+                    <td className={styles.tdProject}>
+                      {buildingCounts.reduce((sum, bc) => sum + bc.counts[status], 0)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className={styles.totalRow}>
+                  <td className={styles.tdType}>{'סה"כ'}</td>
+                  {buildingCounts.map(bc => (
+                    <td key={bc.name} className={styles.tdTotal}>
+                      {handoverStatuses.reduce((sum, s) => sum + bc.counts[s], 0)}
+                    </td>
+                  ))}
+                  <td className={styles.tdProject}>
+                    {buildingCounts.reduce((sum, bc) => sum + handoverStatuses.reduce((s2, s) => s2 + bc.counts[s], 0), 0)}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      );
+    }
 
     if (divideMode !== 'Buildings') {
       const allCounts = countByStatus(nonPublic);
@@ -531,10 +711,17 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
   }
 
   private _renderTypeBreakdown(apartments: IApartment[]): React.ReactElement {
+    const { subBuildings } = this.state;
+    const isMultiBuilding = subBuildings.length > 0;
     const divideMode = this._getEffectiveDivideMode();
     const nonPublic = apartments.filter(function(a) { return !a.isPublicUnit; });
     const saleStatuses = this._hasSaleStatus() ? this._getSaleStatuses() : [];
     const colCount = saleStatuses.length + 1; // +1 for total
+
+    if (isMultiBuilding) {
+      // For multi-building, use simple breakdown (all buildings combined)
+      return this._renderSimpleTypeBreakdown(nonPublic);
+    }
 
     if (divideMode !== 'Buildings') {
       return this._renderSimpleTypeBreakdown(nonPublic);
@@ -675,26 +862,24 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
   }
 
   private _getGlobalFloorRange(apartments: IApartment[]): { min: number; max: number } {
-    let min = Infinity;
     let max = -Infinity;
     apartments.forEach(apt => {
-      if (apt.floor > 0) {
-        if (apt.floor < min) min = apt.floor;
-        if (apt.floor > max) max = apt.floor;
-      }
+      if (apt.floor > 0 && apt.floor > max) max = apt.floor;
     });
-    return { min: min === Infinity ? 1 : min, max: max === -Infinity ? 1 : max };
+    // Always start from floor 1
+    return { min: 1, max: max === -Infinity ? 1 : max };
   }
 
-  private _renderTower(towerApartments: IApartment[], towerName: string, globalMin: number, globalMax: number): React.ReactElement {
+  private _renderTower(towerApartments: IApartment[], towerName: string, _globalMin?: number, _globalMax?: number): React.ReactElement {
     const floorsMap = this._groupByFloor(towerApartments);
-    const floorCount = floorsMap.size;
 
-    // Fill gaps: from globalMax down to globalMin, include missing floors as empty
+    // Use this tower's actual floor range
+    const localRange = this._getGlobalFloorRange(towerApartments);
     const allFloors: number[] = [];
-    for (let f = globalMax; f >= globalMin; f--) {
+    for (let f = localRange.max; f >= localRange.min; f--) {
       allFloors.push(f);
     }
+    const displayedFloorCount = allFloors.length;
 
     return (
       <div className={styles.towerWrapper}>
@@ -703,7 +888,7 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
           <span className={styles.towerName}>{towerName}</span>
           <div className={styles.towerStats}>
             <span className={styles.towerStat}>{towerApartments.filter(a => !a.isPublicUnit).length} דירות</span>
-            <span className={styles.towerStat}>{floorCount} קומות</span>
+            <span className={styles.towerStat}>{displayedFloorCount} קומות</span>
           </div>
         </div>
         <div className={styles.buildingContainer}>
@@ -774,10 +959,9 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
     });
   }
 
-  private _renderDirectionsBuilding(apartments: IApartment[], globalMin: number, globalMax: number): React.ReactElement {
+  private _renderDirectionsBuilding(apartments: IApartment[], _globalMin?: number, _globalMax?: number): React.ReactElement {
     const nonPublic = apartments.filter(a => !a.isPublicUnit);
     const floorsMap = this._groupByFloor(nonPublic);
-    const floorCount = floorsMap.size;
 
     // Detect which directions exist in data
     const activeDirections = DIRECTION_ORDER.filter(d =>
@@ -792,8 +976,9 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
     });
     const allDirections = [...activeDirections, ...Array.from(unknownDirs)];
 
+    const localRange = this._getGlobalFloorRange(nonPublic);
     const allFloors: number[] = [];
-    for (let f = globalMax; f >= globalMin; f--) {
+    for (let f = localRange.max; f >= localRange.min; f--) {
       allFloors.push(f);
     }
 
@@ -804,7 +989,7 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
           <span className={styles.towerName}>תצוגת כיוונים</span>
           <div className={styles.towerStats}>
             <span className={styles.towerStat}>{nonPublic.length} דירות</span>
-            <span className={styles.towerStat}>{floorCount} קומות</span>
+            <span className={styles.towerStat}>{allFloors.length} קומות</span>
           </div>
         </div>
         {allDirections.length > 0 && (
@@ -858,11 +1043,14 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
     );
   }
 
-  private _renderMiddle(middleItems: IApartment[], globalMin: number, globalMax: number): React.ReactElement {
+  private _renderMiddle(middleItems: IApartment[], _globalMin?: number, _globalMax?: number): React.ReactElement {
     const floorsMap = this._groupByFloor(middleItems);
 
+    // Middle column uses the full range of its parent towers for alignment
+    // but we still need to calculate a range
+    const localRange = this._getGlobalFloorRange(middleItems);
     const allFloors: number[] = [];
-    for (let f = globalMax; f >= globalMin; f--) {
+    for (let f = localRange.max; f >= localRange.min; f--) {
       allFloors.push(f);
     }
 
@@ -902,6 +1090,198 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
     );
   }
 
+  private _groupBySourceList(apartments: IApartment[]): Map<string, IApartment[]> {
+    const groups = new Map<string, IApartment[]>();
+    apartments.forEach(apt => {
+      const key = apt.sourceList || '';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key)!.push(apt);
+    });
+    return groups;
+  }
+
+  private _onCarouselPrev = (): void => {
+    this.setState(prev => ({ carouselStart: Math.max(0, prev.carouselStart - 1) }));
+  }
+
+  private _onCarouselNext = (): void => {
+    const maxStart = Math.max(0, this.state.subBuildings.length - 3);
+    this.setState(prev => ({ carouselStart: Math.min(maxStart, prev.carouselStart + 1) }));
+  }
+
+  private _renderMultiBuildings(apartments: IApartment[]): React.ReactElement {
+    const { subBuildings, carouselStart } = this.state;
+    const groupedByList = this._groupBySourceList(apartments);
+    const totalBuildings = subBuildings.length;
+    const needsCarousel = totalBuildings > 3;
+    const VISIBLE_COUNT = 3;
+
+    // Determine visible buildings
+    const visibleStart = needsCarousel ? carouselStart : 0;
+    const visibleEnd = needsCarousel ? Math.min(carouselStart + VISIBLE_COUNT, totalBuildings) : totalBuildings;
+    const visibleBuildings = subBuildings.slice(visibleStart, visibleEnd);
+
+    // Peek buildings (partially visible on edges)
+    const hasPeekLeft = needsCarousel && carouselStart > 0;
+    const hasPeekRight = needsCarousel && visibleEnd < totalBuildings;
+    const peekLeftBuilding = hasPeekLeft ? subBuildings[carouselStart - 1] : null;
+    const peekRightBuilding = hasPeekRight ? subBuildings[visibleEnd] : null;
+
+    // Calculate floor range across ALL apartments (not just visible)
+    const allNonPublic = apartments.filter(a => !a.isPublicUnit);
+    const floorRange = this._getGlobalFloorRange(allNonPublic);
+
+    return (
+      <div className={styles.carouselWrapper}>
+        {needsCarousel && (
+          <button
+            className={`${styles.carouselArrow} ${styles.carouselArrowRight}`}
+            onClick={this._onCarouselPrev}
+            disabled={carouselStart === 0}
+            title="הבניין הקודם"
+          >
+            <Icon iconName="ChevronRight" />
+          </button>
+        )}
+
+        <div className={styles.carouselTrack}>
+          {/* Peek left */}
+          {hasPeekLeft && peekLeftBuilding && (
+            <div className={styles.carouselPeek} onClick={this._onCarouselPrev}>
+              <div className={styles.carouselPeekInner}>
+                {this._renderTower(
+                  (groupedByList.get(peekLeftBuilding) || []).filter(a => !a.isPublicUnit),
+                  peekLeftBuilding,
+                  floorRange.min,
+                  floorRange.max
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Visible buildings */}
+          {visibleBuildings.map(listName => {
+            const buildingApts = groupedByList.get(listName) || [];
+            const nonPublic = buildingApts.filter(a => !a.isPublicUnit);
+            return (
+              <div key={listName} className={styles.carouselSlide}>
+                {this._renderTower(nonPublic, listName, floorRange.min, floorRange.max)}
+              </div>
+            );
+          })}
+
+          {/* Peek right */}
+          {hasPeekRight && peekRightBuilding && (
+            <div className={styles.carouselPeek} onClick={this._onCarouselNext}>
+              <div className={styles.carouselPeekInner}>
+                {this._renderTower(
+                  (groupedByList.get(peekRightBuilding) || []).filter(a => !a.isPublicUnit),
+                  peekRightBuilding,
+                  floorRange.min,
+                  floorRange.max
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {needsCarousel && (
+          <button
+            className={`${styles.carouselArrow} ${styles.carouselArrowLeft}`}
+            onClick={this._onCarouselNext}
+            disabled={visibleEnd >= totalBuildings}
+            title="הבניין הבא"
+          >
+            <Icon iconName="ChevronLeft" />
+          </button>
+        )}
+
+        {/* Dot indicators */}
+        {needsCarousel && (
+          <div className={styles.carouselDots}>
+            {subBuildings.map((name, idx) => (
+              <button
+                key={name}
+                className={`${styles.carouselDot}${idx >= carouselStart && idx < carouselStart + VISIBLE_COUNT ? ` ${styles.carouselDotActive}` : ''}`}
+                onClick={() => this.setState({ carouselStart: Math.min(idx, totalBuildings - VISIBLE_COUNT) })}
+                title={name}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  private _renderAdminTab(): React.ReactElement {
+    const { selectedList, subBuildings, userRole } = this.state;
+    const siteUrl = this.props.siteUrl;
+    const isOwner = userRole === 'owner';
+    const listUrls = subBuildings.length > 0 ? subBuildings : [selectedList];
+
+    const links: Array<{ label: string; url: string; icon: string }> = [];
+
+    // Owner sees everything; manager sees only building lists
+    if (isOwner) {
+      links.push({
+        label: 'ניהול בניינים',
+        url: `${siteUrl}/Lists/Buildings/AllItems.aspx`,
+        icon: 'CityNext2'
+      });
+      links.push({
+        label: 'ניהול הרשאות לבניינים',
+        url: `${siteUrl}/Lists/AccessManagement/AllItems.aspx`,
+        icon: 'SecurityGroup'
+      });
+    }
+
+    // Both owner and manager see building lists
+    listUrls.forEach(listName => {
+      links.push({
+        label: subBuildings.length > 0 ? `רשימת דירות — ${listName}` : 'רשימת דירות',
+        url: `${siteUrl}/Lists/${encodeURIComponent(listName)}/AllItems.aspx`,
+        icon: 'List'
+      });
+    });
+
+    if (isOwner) {
+      // Specs library
+      links.push({
+        label: 'מפרטים ותכניות',
+        url: `${siteUrl}/plansDocs/Forms/AllItems.aspx`,
+        icon: 'Documentation'
+      });
+
+      // SP site permissions page
+      links.push({
+        label: 'ניהול הרשאות אתר',
+        url: `${siteUrl}/_layouts/15/user.aspx`,
+        icon: 'Permissions'
+      });
+    }
+
+    return (
+      <div className={styles.summarySection}>
+        <h3 className={styles.summaryTitle}>רשימות ניהול</h3>
+        <div className={styles.adminLinks}>
+          {links.map((link, idx) => (
+            <a
+              key={idx}
+              className={styles.adminLink}
+              href={link.url}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <Icon iconName={link.icon} className={styles.adminLinkIcon} />
+              <span>{link.label}</span>
+              <Icon iconName="OpenInNewTab" className={styles.adminLinkExternal} />
+            </a>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   /** Effective divide mode — falls back to 'none' if Tower field is missing */
   private _getEffectiveDivideMode(): DivideMode {
     const { divideMode } = this.state;
@@ -911,13 +1291,14 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
   }
 
   public render(): React.ReactElement<IHandoverManagmentProps> {
-    const { apartments, lists, selectedList, loading, error, activeTab, selectedApartment } = this.state;
+    const { apartments, lists, selectedList, subBuildings, loading, error, activeTab, selectedApartment } = this.state;
+    const isMultiBuilding = subBuildings.length > 0;
     const divideMode = this._getEffectiveDivideMode();
     const towers = this._groupByTower(apartments);
     const hasTowerData = towers.south.length > 0 || towers.north.length > 0;
     const hasMiddle = towers.middle.length > 0;
     const floorRange = this._getGlobalFloorRange(apartments);
-    const towerTabLabel = divideMode === 'Directions' ? 'כיוונים' : divideMode === 'Buildings' ? 'מגדלים' : 'בניין';
+    const towerTabLabel = isMultiBuilding ? 'בניינים' : divideMode === 'Directions' ? 'כיוונים' : divideMode === 'Buildings' ? 'מגדלים' : 'בניין';
 
     return (
       <div className={styles.handoverManagment}>
@@ -991,6 +1372,15 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
                 <Icon iconName="StackedBarChart" className={styles.tabIcon} />
                 פירוט לפי סוג
               </button>
+              {(this.state.userRole === 'manager' || this.state.userRole === 'owner') && (
+                <button
+                  className={`${styles.tab}${activeTab === 'admin' ? ` ${styles.tabActive}` : ''}`}
+                  onClick={() => this.setState({ activeTab: 'admin' })}
+                >
+                  <Icon iconName="Settings" className={styles.tabIcon} />
+                  ניהול
+                </button>
+              )}
             </div>
 
             {activeTab === 'towers' && (
@@ -1029,7 +1419,9 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
                   </div>
                 )}
 
-                {divideMode === 'Buildings' ? (
+                {isMultiBuilding ? (
+                  this._renderMultiBuildings(apartments)
+                ) : divideMode === 'Buildings' ? (
                   <>
                     {hasTowerData ? (
                       <div className={styles.towersContainer}>
@@ -1065,6 +1457,8 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
             {activeTab === 'handoverStatus' && this._renderHandoverStatus(apartments)}
 
             {activeTab === 'typeBreakdown' && this._renderTypeBreakdown(apartments)}
+
+            {activeTab === 'admin' && (this.state.userRole === 'manager' || this.state.userRole === 'owner') && this._renderAdminTab()}
           </>
         )}
 
@@ -1076,7 +1470,7 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
           <ApartmentDetailsModal
             apartment={selectedApartment}
             service={this._service}
-            listName={selectedList}
+            listName={selectedApartment.sourceList || selectedList}
             statusConfig={this.state.statusConfig}
             availableFields={this.state.availableFields}
             onDismiss={this._onModalDismiss}
