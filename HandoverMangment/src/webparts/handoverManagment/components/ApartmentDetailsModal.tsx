@@ -371,9 +371,10 @@ export default class ApartmentDetailsModal extends React.Component<IApartmentDet
     const availableFields = this._getAvailableFields();
 
     // Permission logic
-    const canEditFields = userRole === 'manager' || (userRole === 'inspector' && activeView === 'handover');
-    const canManageColumns = userRole === 'manager';
-    const canOpenEditForm = userRole === 'manager';
+    const isManagerOrOwner = userRole === 'manager' || userRole === 'owner';
+    const canEditFields = isManagerOrOwner || (userRole === 'inspector' && activeView === 'handover');
+    const canManageColumns = isManagerOrOwner;
+    const canOpenEditForm = isManagerOrOwner;
 
     return (
       <div className={styles.modalOverlay} onClick={this._onOverlayClick}>
@@ -584,7 +585,7 @@ export default class ApartmentDetailsModal extends React.Component<IApartmentDet
                             <span>{this.state.approved ? 'יש אישור' : 'אין אישור'}</span>
                           </button>
                         </div>
-                        {(userRole === 'manager' || userRole === 'inspector') && (
+                        {(userRole === 'manager' || userRole === 'owner' || userRole === 'inspector') && (
                           <div className={styles.uploadSection}>
                             <input
                               type="file"
