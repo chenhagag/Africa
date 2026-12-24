@@ -12,21 +12,25 @@
 - **בעיה:** משתמשים חיצוניים לא יכלו לטעון JS מ-App Catalog (`/sites/appcatalog/ClientSideAssets/`). SharePoint החזיר HTML במקום JS → `MIME type text/html is not executable`.
 - **פתרון:** `includeClientSideAssets: false` + `cdnBasePath` מצביע לספריית `CDN` באתר mesirot שלמשתמשים חיצוניים יש גישה אליה.
 
-### ⚠️ Deploy — ספריית CDN ידנית (נזנח — לא עבד)
-ניסיון ראשון: `includeClientSideAssets: false` + `cdnBasePath` לספריית CDN ב-mesirot.
-**בעיות:** כל build מייצר hash חדש בשם ה-JS. חייב לסנכרן ידנית CDN + sppkg. הלקוח קיבל דף ריק כשלא סונכרן.
+### ⚠️ Deploy — ספריית CDN ידנית (עובד, v1.0.0.8)
+`includeClientSideAssets: false` + `cdnBasePath` → ספריית CDN ב-mesirot.
+כל build מייצר hash חדש. חייב לסנכרן CDN + sppkg ביחד.
 
-### ✅ Deploy — Site Collection App Catalog (פתרון חדש — טרם בוצע)
-**הרעיון:** במקום tenant app catalog (`/sites/appcatalog/`) שמשתמשים חיצוניים לא יכולים לגשת אליו — site collection app catalog על mesirot עצמו.
+**תהליך deploy (חובה בסדר הזה):**
+1. `gulp clean && gulp bundle --ship`
+2. `gulp package-solution --ship`
+3. מחיקת כל הקבצים מספריית CDN
+4. העלאת כל הקבצים מ-`dist/` ל-CDN (בלי `.map` ו-`LICENSE`)
+5. העלאת sppkg ל-App Catalog
+6. **לא לעשות bundle נוסף אחרי העלאת CDN — שובר את הסנכרון**
+
+**סטטוס 2026-12-24:** עובד, v1.0.0.8 מותקנת, CDN מסונכרן.
+
+### 🔜 שדרוג עתידי — Site Collection App Catalog
+כשנקבל גישת admin, נעבור ל-site collection app catalog על mesirot:
 - `includeClientSideAssets: true` — הכל ארוז ב-sppkg, בלי סנכרון ידני
-- הקבצים נשמרים ב-`/mesirot/ClientSideAssets/` — נגיש למשתמשים חיצוניים
 - deploy = העלאת sppkg אחד בלבד
-
-**שלבי ביצוע:**
-1. ליצור site collection app catalog על mesirot (PowerShell: `Add-SPOSiteCollectionAppCatalog -Site https://africaisrael.sharepoint.com/mesirot` או דרך Admin Center)
-2. בקוד: להחזיר `includeClientSideAssets: true`, למחוק `cdnBasePath`
-3. להעלות sppkg ל-app catalog של mesirot (לא ל-tenant)
-4. **סטטוס: ממתין ליצירת ה-app catalog על ידי הלקוח**
+- דורש: `Add-SPOSiteCollectionAppCatalog -Site https://africaisrael.sharepoint.com/mesirot`
 
 ### פרויקט מרובה בניינים (Multi-Building)
 - **רעיון:** ברשימת Buildings שדה `Buildings` מכיל שמות רשימות מופרדי `;` (למשל `"סביונים בניין 1;סביונים בניין 2;סביונים בניין 3;"`). כל רשימה = בניין נפרד.
