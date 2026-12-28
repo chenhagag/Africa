@@ -21,6 +21,7 @@ export interface IApartment {
   publicUnitType: string;
   sourceList: string;
   approved: boolean;
+  hasInspection: boolean;
 }
 
 export interface IPublicUnitColors {

@@ -174,7 +174,7 @@ export class BuildingService {
     'Id', 'Title', 'msrAppNum', 'Floor', 'Tower', 'msrAppStatus',
     'HandoverStatus', 'FinishStatus', 'ApartmentType', 'Rooms',
     'Standard', 'ShadowNumber', 'ContentTypeId', 'SpaceUnits', 'PublicUnitType',
-    'msrSprvsrApproval'
+    'msrSprvsrApproval', 'msrSprvsr1'
   ];
 
   // Fields that always exist on any SP list (no need to check availability)
@@ -261,7 +261,8 @@ export class BuildingService {
               spaceUnits: isPublicUnit ? spaceUnits : 1,
               publicUnitType: String(item.PublicUnitType || ''),
               sourceList: listName,
-              approved: !!item.msrSprvsrApproval
+              approved: !!item.msrSprvsrApproval,
+              hasInspection: !!item.msrSprvsr1
             };
           });
         });

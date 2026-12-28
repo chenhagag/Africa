@@ -3,7 +3,27 @@ import styles from './HandoverManagment.module.scss';
 import { BuildingService, IFieldInfo, ISpecFile, UserRole, IStatusConfig } from '../services/BuildingService';
 import { Icon } from '@fluentui/react/lib/Icon';
 import { Spinner, SpinnerSize } from '@fluentui/react/lib/Spinner';
+import { DatePicker } from '@fluentui/react/lib/DatePicker';
+import { DayOfWeek } from '@fluentui/react/lib/Calendar';
 import type { IApartment } from './IHandoverManagmentProps';
+
+function pad2(n: number): string { return n < 10 ? '0' + n : '' + n; }
+
+const HE_DAY_NAMES = ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ש'];
+const HE_MONTH_NAMES = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
+const HE_SHORT_MONTH_NAMES = ['ינו', 'פבר', 'מרץ', 'אפר', 'מאי', 'יונ', 'יול', 'אוג', 'ספט', 'אוק', 'נוב', 'דצמ'];
+
+const HE_DATE_STRINGS = {
+  months: HE_MONTH_NAMES,
+  shortMonths: HE_SHORT_MONTH_NAMES,
+  days: ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'],
+  shortDays: HE_DAY_NAMES,
+  goToToday: 'היום',
+  prevMonthAriaLabel: 'חודש קודם',
+  nextMonthAriaLabel: 'חודש הבא',
+  prevYearAriaLabel: 'שנה קודמת',
+  nextYearAriaLabel: 'שנה הבאה'
+};
 
 type ViewKey = 'general' | 'sales' | 'handover' | 'specs';
 
@@ -31,7 +51,7 @@ const VIEW_CONFIGS: IViewConfig[] = [
     key: 'handover',
     label: 'מסירה וגמר',
     icon: 'TaskManager',
-    defaultFields: ['HandoverStatus', 'FinishStatus', 'msrDlvryDate', 'msrUpdatedDlvry', 'msrSprvsrApproval', 'msrSprvsr1', 'msrYsmAprvl', 'msrRemarks1']
+    defaultFields: ['msrAppStatus', 'FinishStatus', 'msrSprvsr1', 'HandoverStatus', 'msrCntrctDlvryDate', 'msrGraceDays', 'msrSprvsrApproval', 'msrYsmAprvl', 'msrRemarks1', 'msrDlvryDate']
   },
   {
     key: 'specs',
@@ -70,7 +90,9 @@ const FIELD_HEBREW_LABELS: Record<string, string> = {
   'SpaceUnits': 'יחידות שטח',
   'PublicUnitType': 'סוג יחידה ציבורית',
   'Direction': 'כיוון',
-  'Title': 'כותרת'
+  'Title': 'כותרת',
+  'msrAppStatus': 'סטטוס מכירה',
+  'msrGraceDays': 'גרייס'
 };
 
 interface IApartmentDetailsModalProps {
@@ -518,13 +540,18 @@ export default class ApartmentDetailsModal extends React.Component<IApartmentDet
                                           })}
                                         </select>
                                       ) : isDate ? (
-                                        <input
-                                          type="date"
+                                        <DatePicker
                                           className={styles.inlineEditInput}
-                                          value={this.state.editValue}
-                                          onChange={e => this.setState({ editValue: e.target.value, saveError: '' })}
-                                          onKeyDown={this._onEditKeyDown}
-                                          autoFocus
+                                          value={this.state.editValue ? new Date(this.state.editValue) : undefined}
+                                          onSelectDate={(date: Date | null | undefined) => {
+                                            if (date) {
+                                              this.setState({ editValue: date.getFullYear() + '-' + pad2(date.getMonth() + 1) + '-' + pad2(date.getDate()), saveError: '' });
+                                            }
+                                          }}
+                                          formatDate={(date?: Date) => date ? pad2(date.getDate()) + '/' + pad2(date.getMonth() + 1) + '/' + date.getFullYear() : ''}
+                                          firstDayOfWeek={DayOfWeek.Sunday}
+                                          strings={HE_DATE_STRINGS}
+                                          placeholder="בחר תאריך"
                                           disabled={this.state.saving}
                                         />
                                       ) : (

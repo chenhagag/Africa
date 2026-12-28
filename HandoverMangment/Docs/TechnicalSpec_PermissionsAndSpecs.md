@@ -113,11 +113,14 @@ REST: /_api/web/lists/getbytitle('מפרטים ותכניות')/items
 - **שם:** קבצי מפקח
 - **שיוך:** לפי בניין + מספר דירה (לא דגם)
 - **העלאה:** דרך טאב "מסירה וגמר" במודאל, מנהל+מפקח בלבד
-- **תהליך:** POST קובץ → MERGE metadata (BuildingId + Appartment)
+- **תהליך:** POST קובץ → MERGE metadata (BuildingId + Appartment + docType + buildingDiv)
 
 ---
 
-### מצב עתידי — מה מתוכנן ולא ממומש
+### מצב עתידי — אפיון v3
+
+> **אפיון מלא:** ראה `PLAN_SpecsAndPlans_v3.md`
+> **גרסה קודמת (להשוואה מול הלקוח):** ראה `PLAN_SpecsAndPlans_v2.md`
 
 #### שדה חדש ברשימות דירות: `SpecSignDate`
 

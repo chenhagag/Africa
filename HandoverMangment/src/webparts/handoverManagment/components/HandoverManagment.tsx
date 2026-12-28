@@ -928,6 +928,9 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
                         onClick={() => this._onApartmentClick(apt)}
                         title={this._buildTooltip(apt)}
                       >
+                        {apt.hasInspection && (
+                          <span className={styles.inspectionDot} />
+                        )}
                         {apt.approved && (
                           <span className={styles.approvedIcon}>✔</span>
                         )}
@@ -1027,6 +1030,9 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
                         onClick={() => this._onApartmentClick(apt)}
                         title={this._buildTooltip(apt)}
                       >
+                        {apt.hasInspection && (
+                          <span className={styles.inspectionDot} />
+                        )}
                         {apt.approved && (
                           <span className={styles.approvedIcon}>✔</span>
                         )}
