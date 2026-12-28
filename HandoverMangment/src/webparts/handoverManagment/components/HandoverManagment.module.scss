@@ -577,6 +577,17 @@
   line-height: 1;
 }
 
+.approvedIcon {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  font-size: 10px;
+  line-height: 1;
+  color: #00e676;
+  text-shadow: 0 0 6px rgba(0, 230, 118, 0.8), 0 0 12px rgba(0, 230, 118, 0.4);
+  filter: drop-shadow(0 0 3px rgba(0, 230, 118, 0.6));
+}
+
 .handoverIcon {
   position: absolute;
   top: 1px;
@@ -1162,9 +1173,16 @@
 
 // Upload button
 .uploadSection {
-  margin-top: 20px;
-  padding-top: 20px;
+  margin-top: 16px;
+  padding-top: 16px;
   border-top: 1px solid #e5e7eb;
+}
+
+.uploadSectionTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: #37474f;
+  margin-bottom: 8px;
 }
 
 .uploadBtn {

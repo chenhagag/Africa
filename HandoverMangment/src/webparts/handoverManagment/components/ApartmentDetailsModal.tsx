@@ -77,6 +77,7 @@ interface IApartmentDetailsModalProps {
   apartment: IApartment;
   service: BuildingService;
   listName: string;
+  buildingName: string;
   statusConfig: IStatusConfig;
   availableFields: Set<string>;
   onDismiss: () => void;
@@ -98,14 +99,15 @@ interface IApartmentDetailsModalState {
   saving: boolean;
   saveError: string;
   userRole: UserRole;
-  uploading: boolean;
+  uploadingType: string;
   uploadSuccess: string;
   inspectorFiles: ISpecFile[];
   inspectorFilesLoading: boolean;
 }
 
 export default class ApartmentDetailsModal extends React.Component<IApartmentDetailsModalProps, IApartmentDetailsModalState> {
-  private _fileInputRef = React.createRef<HTMLInputElement>();
+  private _fileInputInspectionRef = React.createRef<HTMLInputElement>();
+  private _fileInputProtocolRef = React.createRef<HTMLInputElement>();
 
   constructor(props: IApartmentDetailsModalProps) {
     super(props);
@@ -131,7 +133,7 @@ export default class ApartmentDetailsModal extends React.Component<IApartmentDet
       saving: false,
       saveError: '',
       userRole: 'viewer',
-      uploading: false,
+      uploadingType: '',
       uploadSuccess: '',
       inspectorFiles: [],
       inspectorFilesLoading: false
@@ -156,7 +158,8 @@ export default class ApartmentDetailsModal extends React.Component<IApartmentDet
           }
         });
 
-        this.setState({ itemData, listFields, viewFields, userRole, loading: false });
+        const approved = !!(itemData as Record<string, unknown>).msrSprvsrApproval;
+        this.setState({ itemData, listFields, viewFields, userRole, approved, loading: false });
 
         // Load spec files by building (listName) + model (ApartmentType)
         const model = String((itemData as Record<string, unknown>).ApartmentType || apartment.apartmentType || '');
@@ -303,36 +306,50 @@ export default class ApartmentDetailsModal extends React.Component<IApartmentDet
   }
 
   private _loadInspectorFiles(): void {
-    const { service, listName, apartment } = this.props;
+    const { service, buildingName, apartment } = this.props;
     this.setState({ inspectorFilesLoading: true });
-    service.getInspectorFiles(listName, String(apartment.apartmentNumber))
+    service.getInspectorFiles(buildingName, String(apartment.apartmentNumber))
       .then(inspectorFiles => this.setState({ inspectorFiles, inspectorFilesLoading: false }))
       .catch(() => this.setState({ inspectorFilesLoading: false }));
   }
 
-  private _onUploadClick = (): void => {
-    if (this._fileInputRef.current) {
-      this._fileInputRef.current.click();
-    }
+  private _onUploadClick = (docType: string): void => {
+    const ref = docType === 'ביקורת' ? this._fileInputInspectionRef : this._fileInputProtocolRef;
+    if (ref.current) ref.current.click();
   }
 
-  private _onFileSelected = (e: React.ChangeEvent<HTMLInputElement>): void => {
+  private _getBuildingDiv(): string {
+    const { apartment, buildingName } = this.props;
+    // Multi-building (sourceList differs from project name): use sourceList as division
+    if (apartment.sourceList && apartment.sourceList !== buildingName) {
+      return apartment.sourceList;
+    }
+    // Tower-based division: use tower name
+    if (apartment.tower) {
+      return apartment.tower;
+    }
+    return '';
+  }
+
+  private _onFileSelected = (docType: string, e: React.ChangeEvent<HTMLInputElement>): void => {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
 
-    const { service, listName, apartment } = this.props;
-    this.setState({ uploading: true, uploadSuccess: '', error: '' });
+    const { service, buildingName, apartment } = this.props;
+    const buildingDiv = this._getBuildingDiv();
+    this.setState({ uploadingType: docType, uploadSuccess: '', error: '' });
 
-    service.uploadInspectorFile(listName, String(apartment.apartmentNumber), file)
+    service.uploadInspectorFile(buildingName, String(apartment.apartmentNumber), file, docType, buildingDiv)
       .then(() => {
-        this.setState({ uploading: false, uploadSuccess: `הקובץ "${file.name}" הועלה בהצלחה` });
-        if (this._fileInputRef.current) this._fileInputRef.current.value = '';
-        // Refresh file list
+        this.setState({ uploadingType: '', uploadSuccess: `הקובץ "${file.name}" הועלה בהצלחה` });
+        const ref = docType === 'ביקורת' ? this._fileInputInspectionRef : this._fileInputProtocolRef;
+        if (ref.current) ref.current.value = '';
         this._loadInspectorFiles();
       })
       .catch(err => {
-        this.setState({ uploading: false, error: `שגיאה בהעלאת קובץ: ${err.message}` });
-        if (this._fileInputRef.current) this._fileInputRef.current.value = '';
+        this.setState({ uploadingType: '', error: `שגיאה בהעלאת קובץ: ${err.message}` });
+        const ref = docType === 'ביקורת' ? this._fileInputInspectionRef : this._fileInputProtocolRef;
+        if (ref.current) ref.current.value = '';
       });
   }
 
@@ -579,58 +596,90 @@ export default class ApartmentDetailsModal extends React.Component<IApartmentDet
                         <div className={styles.approvalToggleSection}>
                           <button
                             className={`${styles.approvalToggleBtn}${this.state.approved ? ` ${styles.approvalToggleActive}` : ''}`}
-                            onClick={() => this.setState({ approved: !this.state.approved })}
+                            onClick={() => {
+                              const newVal = !this.state.approved;
+                              this.setState({ approved: newVal });
+                              const dateVal = newVal ? new Date().toISOString() : null;
+                              this.props.service.updateItemField(this.props.listName, this.props.apartment.id, 'msrSprvsrApproval', dateVal);
+                            }}
                           >
                             <Icon iconName={this.state.approved ? 'CheckboxComposite' : 'Checkbox'} />
                             <span>{this.state.approved ? 'יש אישור' : 'אין אישור'}</span>
                           </button>
                         </div>
                         {(userRole === 'manager' || userRole === 'owner' || userRole === 'inspector') && (
-                          <div className={styles.uploadSection}>
-                            <input
-                              type="file"
-                              ref={this._fileInputRef}
-                              style={{ display: 'none' }}
-                              onChange={this._onFileSelected}
-                            />
-                            <button
-                              className={styles.uploadBtn}
-                              onClick={this._onUploadClick}
-                              disabled={this.state.uploading}
-                              title="העלאת מסמך"
-                            >
-                              <Icon iconName={this.state.uploading ? 'Sync' : 'Upload'} />
-                              <span>{this.state.uploading ? 'מעלה...' : 'העלאת מסמך'}</span>
-                            </button>
+                          <>
+                            <input type="file" ref={this._fileInputInspectionRef} style={{ display: 'none' }} onChange={(e) => this._onFileSelected('ביקורת', e)} />
+                            <input type="file" ref={this._fileInputProtocolRef} style={{ display: 'none' }} onChange={(e) => this._onFileSelected('פרוטוקול מסירה', e)} />
+
                             {this.state.uploadSuccess && (
                               <div className={styles.uploadSuccess}>{this.state.uploadSuccess}</div>
                             )}
-                            {/* Inspector files list */}
+
+                            {/* Upload inspection — under ביקורת 1 */}
+                            <div className={styles.uploadSection}>
+                              <div className={styles.uploadSectionTitle}>ביקורת</div>
+                              <button
+                                className={styles.uploadBtn}
+                                onClick={() => this._onUploadClick('ביקורת')}
+                                disabled={this.state.uploadingType !== ''}
+                                title="העלאת ביקורת"
+                              >
+                                <Icon iconName={this.state.uploadingType === 'ביקורת' ? 'Sync' : 'Upload'} />
+                                <span>{this.state.uploadingType === 'ביקורת' ? 'מעלה...' : 'העלאת ביקורת'}</span>
+                              </button>
+                              {!this.state.inspectorFilesLoading && this.state.inspectorFiles.filter(f => f.docType === 'ביקורת').length > 0 && (
+                                <div className={styles.inspectorFilesList}>
+                                  <table className={styles.modalFieldsTable}>
+                                    <tbody>
+                                      {this.state.inspectorFiles.filter(f => f.docType === 'ביקורת').map(file => (
+                                        <tr key={file.id} className={styles.modalFieldRow}>
+                                          <td className={styles.specFileIcon}><Icon iconName={this._getFileIcon(file.name)} /></td>
+                                          <td className={styles.modalFieldValue}>
+                                            <a href={file.url} target="_blank" rel="noopener noreferrer" className={styles.specFileLink}>{file.name}</a>
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Upload protocol — under סטטוס מסירה */}
+                            <div className={styles.uploadSection}>
+                              <div className={styles.uploadSectionTitle}>פרוטוקול מסירה</div>
+                              <button
+                                className={styles.uploadBtn}
+                                onClick={() => this._onUploadClick('פרוטוקול מסירה')}
+                                disabled={this.state.uploadingType !== ''}
+                                title="העלאת פרוטוקול מסירה"
+                              >
+                                <Icon iconName={this.state.uploadingType === 'פרוטוקול מסירה' ? 'Sync' : 'Upload'} />
+                                <span>{this.state.uploadingType === 'פרוטוקול מסירה' ? 'מעלה...' : 'העלאת פרוטוקול מסירה'}</span>
+                              </button>
+                              {!this.state.inspectorFilesLoading && this.state.inspectorFiles.filter(f => f.docType === 'פרוטוקול מסירה').length > 0 && (
+                                <div className={styles.inspectorFilesList}>
+                                  <table className={styles.modalFieldsTable}>
+                                    <tbody>
+                                      {this.state.inspectorFiles.filter(f => f.docType === 'פרוטוקול מסירה').map(file => (
+                                        <tr key={file.id} className={styles.modalFieldRow}>
+                                          <td className={styles.specFileIcon}><Icon iconName={this._getFileIcon(file.name)} /></td>
+                                          <td className={styles.modalFieldValue}>
+                                            <a href={file.url} target="_blank" rel="noopener noreferrer" className={styles.specFileLink}>{file.name}</a>
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              )}
+                            </div>
+
                             {this.state.inspectorFilesLoading && (
                               <Spinner size={SpinnerSize.small} label="טוען קבצים..." />
                             )}
-                            {!this.state.inspectorFilesLoading && this.state.inspectorFiles.length > 0 && (
-                              <div className={styles.inspectorFilesList}>
-                                <div className={styles.inspectorFilesTitle}>קבצים מצורפים:</div>
-                                <table className={styles.modalFieldsTable}>
-                                  <tbody>
-                                    {this.state.inspectorFiles.map(file => (
-                                      <tr key={file.id} className={styles.modalFieldRow}>
-                                        <td className={styles.specFileIcon}>
-                                          <Icon iconName={this._getFileIcon(file.name)} />
-                                        </td>
-                                        <td className={styles.modalFieldValue}>
-                                          <a href={file.url} target="_blank" rel="noopener noreferrer" className={styles.specFileLink}>
-                                            {file.name}
-                                          </a>
-                                        </td>
-                                      </tr>
-                                    ))}
-                                  </tbody>
-                                </table>
-                              </div>
-                            )}
-                          </div>
+                          </>
                         )}
                       </>
                     )}

@@ -928,6 +928,9 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
                         onClick={() => this._onApartmentClick(apt)}
                         title={this._buildTooltip(apt)}
                       >
+                        {apt.approved && (
+                          <span className={styles.approvedIcon}>✔</span>
+                        )}
                         {handoverIcon && (
                           <span className={styles.handoverIcon}>{handoverIcon}</span>
                         )}
@@ -1024,6 +1027,9 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
                         onClick={() => this._onApartmentClick(apt)}
                         title={this._buildTooltip(apt)}
                       >
+                        {apt.approved && (
+                          <span className={styles.approvedIcon}>✔</span>
+                        )}
                         {handoverIcon && (
                           <span className={styles.handoverIcon}>{handoverIcon}</span>
                         )}
@@ -1471,6 +1477,7 @@ export default class HandoverManagment extends React.Component<IHandoverManagmen
             apartment={selectedApartment}
             service={this._service}
             listName={selectedApartment.sourceList || selectedList}
+            buildingName={selectedList}
             statusConfig={this.state.statusConfig}
             availableFields={this.state.availableFields}
             onDismiss={this._onModalDismiss}

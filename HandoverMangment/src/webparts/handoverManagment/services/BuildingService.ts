@@ -30,6 +30,7 @@ export interface ISpecFile {
   building: string;
   model: string;
   validationDate: string;
+  docType: string;
 }
 
 export class BuildingService {
@@ -172,7 +173,8 @@ export class BuildingService {
   private static readonly APARTMENT_FIELDS: string[] = [
     'Id', 'Title', 'msrAppNum', 'Floor', 'Tower', 'msrAppStatus',
     'HandoverStatus', 'FinishStatus', 'ApartmentType', 'Rooms',
-    'Standard', 'ShadowNumber', 'ContentTypeId', 'SpaceUnits', 'PublicUnitType'
+    'Standard', 'ShadowNumber', 'ContentTypeId', 'SpaceUnits', 'PublicUnitType',
+    'msrSprvsrApproval'
   ];
 
   // Fields that always exist on any SP list (no need to check availability)
@@ -258,7 +260,8 @@ export class BuildingService {
               isPublicUnit,
               spaceUnits: isPublicUnit ? spaceUnits : 1,
               publicUnitType: String(item.PublicUnitType || ''),
-              sourceList: listName
+              sourceList: listName,
+              approved: !!item.msrSprvsrApproval
             };
           });
         });
@@ -464,7 +467,7 @@ export class BuildingService {
       if (!buildingId) return [];
       const libraryTitle = 'קבצי מפקח';
       const filter = `BuildingId eq ${buildingId} and Appartment eq '${apartmentNumber}'`;
-      const url = `${this._siteUrl}/_api/web/lists/getbytitle('${this._escapeTitle(libraryTitle)}')/items?$select=Id,Title,FileLeafRef,FileRef,BuildingId,Appartment&$filter=${encodeURIComponent(filter)}&$top=500`;
+      const url = `${this._siteUrl}/_api/web/lists/getbytitle('${this._escapeTitle(libraryTitle)}')/items?$select=Id,Title,FileLeafRef,FileRef,BuildingId,Appartment,docType,buildingDiv&$filter=${encodeURIComponent(filter)}&$top=500`;
       return this._spHttpClient.get(url, SPHttpClient.configurations.v1)
         .then((response: SPHttpClientResponse) => {
           if (!response.ok) return [];
@@ -479,20 +482,21 @@ export class BuildingService {
             url: String(item.FileRef || ''),
             building: buildingTitle,
             model: '',
-            validationDate: ''
+            validationDate: '',
+            docType: String(item.docType || '')
           }));
         });
     }).catch(() => []);
   }
 
-  public uploadInspectorFile(buildingTitle: string, apartmentNumber: string, file: File): Promise<void> {
+  public uploadInspectorFile(buildingTitle: string, apartmentNumber: string, file: File, docType?: string, buildingDiv?: string): Promise<void> {
     const libraryTitle = 'קבצי מפקח';
-    // Step 1: upload file
+    // Step 1: upload file — use odata=verbose to get ListItemAllFields back
     const uploadUrl = `${this._siteUrl}/_api/web/lists/getbytitle('${this._escapeTitle(libraryTitle)}')/RootFolder/Files/add(url='${encodeURIComponent(file.name)}',overwrite=true)`;
     return file.arrayBuffer().then(buffer => {
       const options: ISPHttpClientOptions = {
         headers: {
-          'Accept': 'application/json;odata=nometadata',
+          'Accept': 'application/json;odata=verbose',
           'Content-type': 'application/octet-stream'
         },
         body: buffer
@@ -501,44 +505,64 @@ export class BuildingService {
         .then((response: SPHttpClientResponse) => {
           if (!response.ok) {
             return response.json().then(err => {
-              throw new Error(err.error?.message?.value || `Error ${response.status}`);
+              const msg = err.error?.message?.value || err.error?.message || `Error ${response.status}`;
+              throw new Error(msg);
             });
           }
           return response.json();
         })
-        .then((fileData: { ListItemAllFields?: { Id?: number } }) => {
-          // Step 2: update metadata (Building lookup + Appartment text)
-          const itemId = fileData.ListItemAllFields?.Id;
-          if (!itemId) return;
-          return this._getBuildingId(buildingTitle).then(buildingId => {
-            if (!buildingId) return;
-            return this._getListItemEntityType(libraryTitle).then(entityType => {
-              const metaUrl = `${this._siteUrl}/_api/web/lists/getbytitle('${this._escapeTitle(libraryTitle)}')/items(${itemId})`;
-              const body: Record<string, unknown> = {
-                BuildingId: buildingId,
-                Appartment: apartmentNumber
-              };
-              if (entityType) body['@odata.type'] = entityType;
-              const metaOptions: ISPHttpClientOptions = {
-                headers: {
-                  'Accept': 'application/json;odata=nometadata',
-                  'Content-type': 'application/json;odata=nometadata',
-                  'IF-MATCH': '*',
-                  'X-HTTP-Method': 'MERGE'
-                },
-                body: JSON.stringify(body)
-              };
-              return this._spHttpClient.post(metaUrl, SPHttpClient.configurations.v1, metaOptions)
-                .then((resp: SPHttpClientResponse) => {
-                  if (!resp.ok) {
-                    return resp.json().then(err => {
-                      throw new Error(err.error?.message?.value || `Error ${resp.status}`);
-                    });
-                  }
-                });
-            });
-          });
+        .then((fileData: { d?: { ListItemAllFields?: { Id?: number }; ServerRelativeUrl?: string }; ListItemAllFields?: { Id?: number }; ServerRelativeUrl?: string }) => {
+          // odata=verbose wraps in .d, nometadata does not
+          const itemId = fileData.d?.ListItemAllFields?.Id || fileData.ListItemAllFields?.Id;
+          if (!itemId) {
+            // Fallback: query the file's list item by server relative url
+            const serverRelUrl = fileData.d?.ServerRelativeUrl || fileData.ServerRelativeUrl || '';
+            if (!serverRelUrl) return;
+            return this._spHttpClient.get(
+              `${this._siteUrl}/_api/web/GetFileByServerRelativeUrl('${encodeURIComponent(String(serverRelUrl))}')/ListItemAllFields?$select=Id`,
+              SPHttpClient.configurations.v1
+            )
+              .then((r: SPHttpClientResponse) => r.json())
+              .then((data: { Id?: number; d?: { Id?: number } }) => {
+                const fallbackId = data.d?.Id || data.Id;
+                if (fallbackId) return this._updateInspectorMetadata(libraryTitle, fallbackId, buildingTitle, apartmentNumber, docType, buildingDiv);
+              });
+          }
+          return this._updateInspectorMetadata(libraryTitle, itemId, buildingTitle, apartmentNumber, docType, buildingDiv);
         });
+    });
+  }
+
+  private _updateInspectorMetadata(libraryTitle: string, itemId: number, buildingTitle: string, apartmentNumber: string, docType?: string, buildingDiv?: string): Promise<void> {
+    return this._getBuildingId(buildingTitle).then(buildingId => {
+      if (!buildingId) return;
+      return this._getListItemEntityType(libraryTitle).then(entityType => {
+        const metaUrl = `${this._siteUrl}/_api/web/lists/getbytitle('${this._escapeTitle(libraryTitle)}')/items(${itemId})`;
+        const body: Record<string, unknown> = {
+          BuildingId: buildingId,
+          Appartment: apartmentNumber
+        };
+        if (docType) body['docType'] = docType;
+        if (buildingDiv) body['buildingDiv'] = buildingDiv;
+        if (entityType) body['@odata.type'] = entityType;
+        const metaOptions: ISPHttpClientOptions = {
+          headers: {
+            'Accept': 'application/json;odata=nometadata',
+            'Content-type': 'application/json;odata=nometadata',
+            'IF-MATCH': '*',
+            'X-HTTP-Method': 'MERGE'
+          },
+          body: JSON.stringify(body)
+        };
+        return this._spHttpClient.post(metaUrl, SPHttpClient.configurations.v1, metaOptions)
+          .then((resp: SPHttpClientResponse) => {
+            if (!resp.ok) {
+              return resp.json().then(err => {
+                throw new Error(err.error?.message?.value || `Error ${resp.status}`);
+              });
+            }
+          });
+      });
     });
   }
 
@@ -562,7 +586,8 @@ export class BuildingService {
             url: String(item.FileRef || ''),
             building: buildingName,
             model: String(item.Model || ''),
-            validationDate: String(item.ValidationDate || '')
+            validationDate: String(item.ValidationDate || ''),
+            docType: ''
           }));
         });
     }).catch(() => []);

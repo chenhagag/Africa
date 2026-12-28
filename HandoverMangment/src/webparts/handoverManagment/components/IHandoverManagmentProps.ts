@@ -20,6 +20,7 @@ export interface IApartment {
   spaceUnits: number;
   publicUnitType: string;
   sourceList: string;
+  approved: boolean;
 }
 
 export interface IPublicUnitColors {
